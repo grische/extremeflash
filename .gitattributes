@@ -1,0 +1,2 @@
+# The tests compare these files byte by byte, so git must not convert their line endings.
+*.bytes -text
