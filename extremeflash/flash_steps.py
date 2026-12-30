@@ -21,16 +21,15 @@ the OpenWrt boot command, load the initramfs over TFTP, wait for OpenWrt, config
 address, and watch the console until the final reboot.
 """
 
-import ipaddress
 import logging
 import os
 import re
 import time
-from typing import Union
 
 import serial
 
 from .helpers import event_keep_serial_active
+from .ip_planning import IPInterface
 from .models import ApModel, get_model_from_printenv
 from .serial_console import debug_serial, readline_from_serial, write_to_serial
 
@@ -163,9 +162,9 @@ def bootup_set_boot_openwrt(ser: serial.Serial, dryrun: bool = False) -> ApModel
 
 def boot_via_tftp(
     ser: serial.Serial,
-    tftp_ip: Union[ipaddress.IPv4Interface, ipaddress.IPv6Interface],
+    tftp_ip: IPInterface,
     tftp_file: str,
-    new_ap_ip: Union[ipaddress.IPv4Interface, ipaddress.IPv6Interface],
+    new_ap_ip: IPInterface,
     model: ApModel,
 ):
     new_ap_ip_str = str(new_ap_ip.ip).encode("ascii")
@@ -196,7 +195,7 @@ def boot_via_tftp(
     logger.info("Starting TFTP Boot.")
 
 
-def is_kernel_booting(line):
+def is_kernel_booting(line: str) -> bool:
     if "## Booting kernel from FIT Image at" in line:  # with U-Boot v2009.x
         # https://github.com/u-boot/u-boot/blob/f20393c5e787b3776c179d20f82a86bda124d651/common/cmd_bootm.c#L897
         return True
@@ -265,7 +264,7 @@ def boot_wait_for_brlan(ser: serial.Serial):
         time.sleep(0.1)
 
 
-def boot_set_ips(ser, new_ap_ip):
+def boot_set_ips(ser: serial.Serial, new_ap_ip: IPInterface) -> None:
     logger.info(f"Setting new AP ip to {new_ap_ip}")
     ip_str = new_ap_ip.with_prefixlen.encode("ascii")
 

@@ -40,6 +40,12 @@ def test_setting_up_ips_explicit_ap_ip_no_prefix_assumes_24():
     assert str(ap) == "192.168.1.50/24"
 
 
+def test_setting_up_ips_accepts_interface_objects():
+    ap, local = setting_up_ips(ipaddress.ip_interface("192.168.1.70/24"), ipaddress.ip_interface("192.168.1.50/24"))
+    assert str(ap) == "192.168.1.50/24"
+    assert str(local) == "192.168.1.70/24"
+
+
 @pytest.mark.parametrize("ap_ip", ["192.168.1.50/24", "192.168.1.50/25"])
 def test_setting_up_ips_collision_raises(ap_ip):
     """Two devices cannot share an address, even if their prefixes differ."""

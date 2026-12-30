@@ -6,32 +6,35 @@ from typing import Optional, Union
 
 logger = logging.getLogger(__name__)
 
+IPInterface = Union[ipaddress.IPv4Interface, ipaddress.IPv6Interface]
 
-def setting_up_ips(local_ip: str, ap_ip_str: Optional[str] = None):
-    # IP management
-    local_ip_interface = ipaddress.ip_interface(local_ip)
-    local_ip_interface = ip_address_fix_prefix(local_ip_interface)
+
+def setting_up_ips(
+    local_ip: Union[str, IPInterface], ap_ip: Optional[Union[str, IPInterface]] = None
+) -> tuple[IPInterface, IPInterface]:
+    """Return the interfaces of the access point and of the local machine, in this order.
+
+    Raises ValueError if an address is invalid or both addresses are identical.
+    """
+    local_ip_interface = ip_address_fix_prefix(ipaddress.ip_interface(local_ip))
     # the ap shall have one less than the broadcast address re-using the same prefix
     ap_ip_interface = ipaddress.ip_interface(
         f"{local_ip_interface.network.broadcast_address - 1}/{local_ip_interface.network.prefixlen}"
     )
 
-    if ap_ip_str:
-        ap_ip_interface = ipaddress.ip_interface(ap_ip_str)
-        ap_ip_interface = ip_address_fix_prefix(ap_ip_interface)
+    if ap_ip:
+        ap_ip_interface = ip_address_fix_prefix(ipaddress.ip_interface(ap_ip))
 
     if local_ip_interface.ip == ap_ip_interface.ip:
         raise ValueError(
             f"Local IP {local_ip_interface.with_prefixlen} and AP IP {ap_ip_interface.with_prefixlen} are identical."
         )
 
-    # TODO: Check that AP and Local ip can reach each other: ap_ip_str.network.overlaps(...) maybe?
+    # TODO: Check that AP and Local ip can reach each other: ap_ip_interface.network.overlaps(...) maybe?
     return ap_ip_interface, local_ip_interface
 
 
-def ip_address_fix_prefix(
-    ip_interface: Union[ipaddress.IPv4Interface, ipaddress.IPv6Interface],
-) -> Union[ipaddress.IPv4Interface, ipaddress.IPv6Interface]:
+def ip_address_fix_prefix(ip_interface: IPInterface) -> IPInterface:
     if ip_interface.network.prefixlen == ip_interface.network.max_prefixlen:  # probably forgot to specify network
         if isinstance(ip_interface, ipaddress.IPv4Interface):
             new_prefix = 24

@@ -1,6 +1,5 @@
 """Run one flash: the TFTP server, the serial conversation and the SSH upload."""
 
-import ipaddress
 import logging
 import pathlib
 from threading import Thread
@@ -20,7 +19,7 @@ from .flash_steps import (
     wait_for_ramboot,
 )
 from .helpers import event_keep_serial_active, event_ssh_ready, post_cleanup
-from .ip_planning import setting_up_ips
+from .ip_planning import IPInterface, setting_up_ips
 from .ssh_flasher import start_ssh
 from .tftp_server import TftpServer
 
@@ -29,9 +28,9 @@ logger = logging.getLogger(__name__)
 
 def start_tftp_boot_via_serial(
     name: str,
-    tftp_ip: Union[ipaddress.IPv4Interface, ipaddress.IPv6Interface],
+    tftp_ip: IPInterface,
     tftp_file: str,
-    new_ap_ip: Union[ipaddress.IPv4Interface, ipaddress.IPv6Interface],
+    new_ap_ip: IPInterface,
     dryrun: bool = False,
 ):
     with serial.Serial(port=name, baudrate=115200, timeout=30) as ser:
@@ -54,8 +53,8 @@ def main(
     serial_port: str,
     initramfs_path_str: str,
     sysupgrade_path_str: str,
-    local_ip: str,
-    ap_ip: Optional[str] = None,
+    local_ip: Union[str, IPInterface],
+    ap_ip: Optional[Union[str, IPInterface]] = None,
     dryrun: bool = False,
 ):
     ap_ip_interface, local_ip_interface = setting_up_ips(local_ip, ap_ip)
