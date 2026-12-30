@@ -2,6 +2,8 @@
 
 import contextlib
 import logging
+import signal
+import sys
 import threading
 import time
 
@@ -102,6 +104,19 @@ def ssh_flash_until_abort(_firmware_path, _ap_ip, *, ready, abort, **_kwargs):
     assert ready.wait(10), "the SSH side was not woken up"
     assert abort.is_set(), "the SSH side was not told to abort"
     raise OperationCancelled("abort set")
+
+
+@pytest.fixture
+def interrupt_main_thread():
+    """A function that sends SIGINT to the main thread, like Ctrl-C. It interrupts a join() there."""
+    # Python does not install this handler if the test process ignores SIGINT, for
+    # example because it runs as a background job of a shell script.
+    previous_handler = signal.signal(signal.SIGINT, signal.default_int_handler)
+    yield lambda: signal.pthread_kill(threading.main_thread().ident, signal.SIGINT)
+    signal.signal(signal.SIGINT, previous_handler)
+
+
+needs_pthread_kill = pytest.mark.skipif(sys.platform == "win32", reason="Windows has no signal.pthread_kill")
 
 
 def test_accepts_paths_as_strings(env):
@@ -248,6 +263,37 @@ def test_threads_do_not_block_the_interpreter_exit(env):
     assert is_daemon == {"serial": True, "ssh": True}
 
 
+@pytest.mark.parametrize(
+    "interrupted,expected_threads",
+    [(False, ["ssh", "serial"]), (True, ["ssh", "serial", "ssh"])],
+    ids=["normal end", "Ctrl-C during the first join"],
+)
+def test_every_join_has_a_timeout(env, monkeypatch, interrupted, expected_threads):
+    """On Windows, Ctrl-C does not interrupt a join() without one. After Ctrl-C, a thread can hang."""
+    calls = []
+    joined = {"serial": threading.Event(), "ssh": threading.Event()}
+    join = threading.Thread.join
+
+    def recording_join(thread, timeout=None):
+        calls.append((thread.name, timeout))
+        if interrupted and len(calls) == 1:
+            raise KeyboardInterrupt
+        joined[thread.name].set()
+        join(thread, timeout)
+
+    def run_until_joined(*_args, **_kwargs):
+        # run() only joins a thread that is still alive.
+        assert joined[threading.current_thread().name].wait(5), "run() did not join this thread"
+
+    session = env.session(ssh_flash=run_until_joined)
+    monkeypatch.setattr(session, "_run_serial", run_until_joined)
+    monkeypatch.setattr(threading.Thread, "join", recording_join)
+    with pytest.raises(KeyboardInterrupt) if interrupted else contextlib.nullcontext():
+        session.run()
+    assert [name for name, _timeout in calls] == expected_threads
+    assert all(timeout is not None and timeout <= 5 for _name, timeout in calls), calls
+
+
 def test_run_waits_for_the_ssh_side_after_a_serial_failure(env):
     """An SSH call cannot be interrupted, so the SSH side can end long after the abort."""
 
@@ -387,3 +433,42 @@ def test_tftp_failure_prevents_the_start_of_the_threads(env):
     with pytest.raises(PermissionError):
         env.session(serial_factory=opened.append, ssh_flash=opened.append).run()
     assert opened == []
+
+
+@needs_pthread_kill
+def test_keyboard_interrupt_is_raised_after_cleanup(env, log, interrupt_main_thread):
+    def ssh_flash(*args, **kwargs):
+        interrupt_main_thread()
+        ssh_flash_until_abort(*args, **kwargs)
+
+    with pytest.raises(KeyboardInterrupt):
+        env.session(ssh_flash=ssh_flash).run()
+    assert "Aborting the flash" in log.messages
+    assert SUCCESS_MESSAGE not in log.text
+    env.assert_stopped()
+
+
+@needs_pthread_kill
+def test_keyboard_interrupt_aborts_ssh_after_the_serial_side_has_returned(env, monkeypatch, interrupt_main_thread):
+    """The serial side does not stop the SSH side in this case, so run() has to do it."""
+    serial_returned = threading.Event()
+    abort_seen = []
+    ssh_ended = threading.Event()
+
+    def ssh_flash(*_args, abort, **_kwargs):
+        assert serial_returned.wait(10), "the serial side did not return"
+        interrupt_main_thread()
+        abort_seen.append(abort.wait(10))
+        ssh_ended.set()
+
+    session = env.session(ssh_flash=ssh_flash)
+    monkeypatch.setattr(session, "_run_serial", serial_returned.set)
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            session.run()
+        # Up to Python 3.12, run() does not wait for the SSH thread if Ctrl-C has interrupted a
+        # join(), because this marks the thread as ended although it still runs.
+        assert ssh_ended.wait(10)
+        assert abort_seen == [True]
+    finally:
+        session.ssh_abort.set()  # ends the SSH thread if run() did not do it

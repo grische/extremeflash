@@ -194,7 +194,8 @@ class FlashSession:
     def run(self) -> None:
         """Execute the flash. Blocks until it is complete.
 
-        Raises the first failure of either thread.
+        Raises the first failure of either thread. If the main thread is interrupted, for
+        example by Ctrl-C, both threads are told to stop and the exception is re-raised.
         """
         # Daemon threads do not block the interpreter exit if a call in them hangs.
         serial_thread = threading.Thread(
@@ -213,13 +214,13 @@ class FlashSession:
                     # Without a timeout, join() cannot be interrupted by Ctrl-C on Windows.
                     while thread.is_alive():
                         thread.join(5)
-            except (KeyboardInterrupt, SystemExit, SystemError):
+            except BaseException:
                 logger.warning("Aborting the flash")
                 self.cancel_run()
                 for thread in (serial_thread, ssh_thread):
                     if thread.is_alive():
                         thread.join(2)
-                return
+                raise
 
             # Both threads have ended, so a later cancel_run() has no effect on this run.
             cancelled = self.cancel.is_set()
