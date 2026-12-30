@@ -42,6 +42,13 @@ from .serial_console import (
 
 logger = logging.getLogger(__name__)
 
+# Factory default credentials of the U-Boot shell.
+UBOOT_USER = "admin"
+UBOOT_PASSWORD = "new2day"
+
+# IP address that a freshly booted OpenWrt configures on br-lan.
+OPENWRT_DEFAULT_IP = "192.168.1.1"
+
 
 def bootup_interrupt(ser: SerialPort, cancel: Event):
     """Watch for the U-Boot diag prompt and send `x` to enter the boot prompt.
@@ -83,10 +90,10 @@ def bootup_login(ser: SerialPort, cancel: Event):
         if "[30s timeout]" in line:
             time.sleep(0.1)
             logger.info("Attempting to log in.")
-            ser.write(b"admin\n")
+            ser.write(UBOOT_USER.encode("ascii") + b"\n")
             time.sleep(0.1)
-            ser.write(b"new2day\n")
-        elif "password: new2day" in line:
+            ser.write(UBOOT_PASSWORD.encode("ascii") + b"\n")
+        elif f"password: {UBOOT_PASSWORD}" in line:
             time.sleep(0.1)  # sleep 500ms
             logger.info("Checking if login was successful.")
             break
@@ -285,7 +292,8 @@ def boot_set_ips(ser: SerialPort, new_ap_ip: IPInterface) -> None:
     ip_str = new_ap_ip.with_prefixlen.encode("ascii")
 
     write_to_serial(ser, b"\n")  # login
-    write_to_serial(ser, b"ip address del 192.168.1.1 dev br-lan\n")  # remove default IP to avoid collisions
+    # remove default IP to avoid collisions
+    write_to_serial(ser, b"ip address del " + OPENWRT_DEFAULT_IP.encode("ascii") + b" dev br-lan\n")
     write_to_serial(ser, b"ip address add " + ip_str + b" dev br-lan\n")
     write_to_serial(ser, b"ip -4 address show\n")
     time.sleep(0.5)

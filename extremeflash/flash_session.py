@@ -30,6 +30,7 @@ import serial
 
 from .exceptions import ConfigError, FlashError, OperationCancelled
 from .flash_steps import (
+    OPENWRT_DEFAULT_IP,
     boot_set_ips,
     boot_via_tftp,
     boot_wait_for_brlan,
@@ -237,7 +238,8 @@ class FlashSession:
             # so that the user sees it even if Ctrl-C interrupts the wait.
             if self._failure is None and not cancelled:
                 logger.info(
-                    "All steps finished. Give the AP some time to reboot and then access it on http://192.168.1.1"
+                    "All steps finished. "
+                    f"Give the AP some time to reboot and then access it on http://{OPENWRT_DEFAULT_IP}"
                 )
 
         if self._failure is not None:
