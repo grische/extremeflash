@@ -1,5 +1,6 @@
 """Tests for the command line interface. No test opens a real serial port."""
 
+import argparse
 import ipaddress
 import logging
 import pathlib
@@ -11,7 +12,7 @@ import pytest
 import serial
 
 from extremeflash import __main__ as cli
-from extremeflash.exceptions import ConfigError, SshFlashError
+from extremeflash.exceptions import ConfigError, SerialPortError, SshFlashError
 
 ARGUMENTS = [
     *("--port", "/dev/fakeserial"),
@@ -63,11 +64,40 @@ def test_find_serial_port_raises_config_error_if_no_port_exists(monkeypatch):
         probed_ports.append(port)
         raise serial.SerialException(f"[Errno 2] No such file or directory: '{port}'")
 
-    monkeypatch.setattr(cli, "check_serial_port", no_such_port)
+    monkeypatch.setattr(cli, "_probe_serial_port", no_such_port)
     with pytest.raises(ConfigError, match="No valid accessible port"):
         cli.find_serial_port()
     # COM1 is last, because most Windows machines have a COM1 that is not the USB adapter.
     assert probed_ports == ["/dev/ttyUSB1", "/dev/ttyUSB0", "COM4", "COM3", "COM2", "COM1"]
+
+
+def test_check_serial_port_rejects_a_port_that_cannot_be_opened(serial_class):
+    cause = serial.SerialException(13, "Permission denied")
+    serial_class.side_effect = cause
+    with pytest.raises(argparse.ArgumentTypeError, match="serial port /dev/ttyUSB7: .*Permission denied") as excinfo:
+        cli.check_serial_port("/dev/ttyUSB7")
+    assert excinfo.value.__cause__ is cause
+
+
+def deny_access(port):
+    raise serial.SerialException(13, f"could not open port {port}: [Errno 13] Permission denied: '{port}'")
+
+
+def test_find_serial_port_names_a_port_that_cannot_be_opened(monkeypatch):
+    monkeypatch.setattr(cli, "_probe_serial_port", deny_access)
+    with pytest.raises(SerialPortError, match="serial port /dev/ttyUSB1: .*Permission denied"):
+        cli.find_serial_port()
+
+
+def test_unusable_port_argument_is_a_usage_error(session_class, monkeypatch, capsys):
+    monkeypatch.setattr(cli, "_probe_serial_port", deny_access)
+    with pytest.raises(SystemExit) as excinfo:
+        cli.main(ARGUMENTS)
+    assert excinfo.value.code == 2
+    stderr = capsys.readouterr().err
+    assert "argument -p/--port: cannot open the serial port /dev/fakeserial" in stderr
+    assert "Permission denied" in stderr
+    session_class.assert_not_called()
 
 
 @pytest.mark.parametrize("option", [["-m", "AP3825"], ["--model", "AP3710"], ["--model=AP3935"], []])

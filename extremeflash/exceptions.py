@@ -25,6 +25,10 @@ class SerialTimeoutError(FlashError, TimeoutError):
     """The expected output did not arrive on the serial console in time."""
 
 
+class SerialPortError(FlashError):
+    """The serial port cannot be opened, or it failed while it was in use."""
+
+
 class UBootError(FlashError):
     """A U-Boot step failed, for example `saveenv` or booting the initramfs."""
 

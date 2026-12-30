@@ -28,7 +28,7 @@ from typing import Optional, Protocol, Union
 
 import serial
 
-from .exceptions import ConfigError, FlashError, OperationCancelled
+from .exceptions import ConfigError, FlashError, OperationCancelled, SerialPortError
 from .flash_steps import (
     OPENWRT_DEFAULT_IP,
     boot_set_ips,
@@ -196,6 +196,18 @@ class FlashSession:
         )
 
     def _run_serial(self) -> None:
+        """Run the serial conversation. Raises SerialPortError if the port itself fails."""
+        try:
+            self._flash_over_serial()
+        except FlashError:  # pylint: disable=try-except-raise
+            # SerialTimeoutError is also an OSError, but the port still works in that case.
+            raise
+        except OSError as exc:
+            # pyserial raises SerialException, a subclass of OSError, or on POSIX a plain
+            # OSError from `in_waiting`, for example if the adapter was unplugged.
+            raise SerialPortError(f"The serial port {self.serial_port} failed: {exc}") from exc
+
+    def _flash_over_serial(self) -> None:
         # The serial port is opened inside the worker thread so that its lifetime
         # matches the thread's.
         with self._serial_factory(self.serial_port) as ser:

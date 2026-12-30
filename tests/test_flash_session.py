@@ -14,6 +14,8 @@ import serial
 from extremeflash.exceptions import (
     ConfigError,
     OperationCancelled,
+    SerialPortError,
+    SerialTimeoutError,
     SshFlashError,
     UBootError,
 )
@@ -357,6 +359,41 @@ def test_default_serial_port_has_a_read_timeout(env, monkeypatch):
         session.run()
     serial_class.assert_called_once_with(port="/dev/fakeserial", baudrate=115200, timeout=1)
     env.assert_stopped()
+
+
+def test_port_that_cannot_be_opened_raises_serial_port_error(env):
+    cause = serial.SerialException(2, "could not open port")
+
+    def serial_factory(_port):
+        raise cause
+
+    with pytest.raises(SerialPortError, match="/dev/fakeserial failed: .*could not open port") as excinfo:
+        env.session(serial_factory=serial_factory).run()
+    assert excinfo.value.__cause__ is cause
+
+
+def test_unplugged_adapter_raises_serial_port_error(env):
+    class UnpluggedSerial(FakeSerial):
+        @property
+        def in_waiting(self):
+            raise OSError(5, "Input/output error")
+
+    env.serial = UnpluggedSerial()
+    with pytest.raises(SerialPortError, match="/dev/fakeserial failed: .*Input/output error"):
+        env.session().run()
+    env.assert_stopped()
+
+
+def test_serial_timeout_is_not_reported_as_a_port_failure(env):
+    """SerialTimeoutError is an OSError too, because it inherits from TimeoutError."""
+    failure = SerialTimeoutError("no prompt")
+
+    def serial_factory(_port):
+        raise failure
+
+    with pytest.raises(SerialTimeoutError) as excinfo:
+        env.session(serial_factory=serial_factory).run()
+    assert excinfo.value is failure
 
 
 def test_failure_is_logged_while_the_other_side_is_still_running(env, log):

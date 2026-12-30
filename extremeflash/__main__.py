@@ -13,21 +13,36 @@ from typing import Optional
 
 import serial
 
-from .exceptions import ConfigError, FlashError
+from .exceptions import ConfigError, FlashError, SerialPortError
 from .flash_session import FlashSession
 from .serial_console import BAUDRATE
 
 logger = logging.getLogger(__name__)
 
 
-def check_serial_port(potential_serial_port):
+def _probe_serial_port(port: str) -> None:
+    """Open and close `port`. Raises OSError, usually a SerialException, if that fails."""
     # Use `with` so the probe-open closes its file descriptor immediately.
-    with serial.Serial(port=potential_serial_port, baudrate=BAUDRATE, timeout=5):
+    with serial.Serial(port=port, baudrate=BAUDRATE, timeout=5):
         pass
-    return potential_serial_port
+
+
+def check_serial_port(port: str) -> str:
+    """Return `port` if it can be opened. Used as the argparse type of `--port`."""
+    try:
+        _probe_serial_port(port)
+    except OSError as exc:
+        # argparse prints the message of this exception type as a usage error.
+        raise argparse.ArgumentTypeError(f"cannot open the serial port {port}: {exc}") from exc
+    return port
 
 
 def find_serial_port() -> str:
+    """Return the first common serial port that exists.
+
+    Raises SerialPortError if that port cannot be opened, for example because the user
+    has no permission, and ConfigError if none of the ports exists.
+    """
     common_serial_ports = [
         "/dev/ttyUSB1",
         "/dev/ttyUSB0",
@@ -38,15 +53,15 @@ def find_serial_port() -> str:
     ]
     for potential_serial_port in common_serial_ports:
         try:
-            check_serial_port(potential_serial_port)
+            _probe_serial_port(potential_serial_port)
             return potential_serial_port
-        except serial.serialutil.SerialException as e:
+        except OSError as e:
             if "FileNotFoundError" in str(e) or "No such file or directory" in str(  # Windows
                 e
             ):  # Linux: [Errno 2] No such file or directory: "/dev/tty.."
                 logger.debug(f"Failed to access {potential_serial_port}.")
                 continue
-            raise
+            raise SerialPortError(f"Cannot open the serial port {potential_serial_port}: {e}") from e
     raise ConfigError(f"No valid accessible port found in {common_serial_ports}")
 
 
