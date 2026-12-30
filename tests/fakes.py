@@ -22,8 +22,8 @@ class FakeSerial:
          hanging. This needs a replaced `time.sleep`, because real sleeps take too long.
     """
 
-    # Far more than a passing test needs. With a clock that advances by 10 ms per read, this
-    # limit corresponds to 200 s.
+    # The longest wait of a passing test, 120 s with a clock that advances by 10 ms per read,
+    # needs about 12000 reads.
     MAX_EMPTY_READS = 20000
 
     def __init__(self, scripted_chunks=None, timeout=None, name="/dev/fakeserial", responses=None):

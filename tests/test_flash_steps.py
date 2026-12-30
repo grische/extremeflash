@@ -4,16 +4,20 @@ The writes and sleeps of a step are recorded in one ordered list. A change in co
 order or duration fails a test.
 """
 
+import ipaddress
+import itertools
 import threading
 import time
 
 import pytest
 
-from extremeflash.exceptions import OperationCancelled
+from extremeflash.exceptions import OperationCancelled, SerialTimeoutError
 from extremeflash.flash_steps import (
+    boot_via_tftp,
     bootup_interrupt,
     bootup_login,
 )
+from extremeflash.models import SUPPORTED_MODELS
 
 from .fakes import CancelAfterChecks, ChunkedSerial, FakeSerial
 
@@ -35,9 +39,15 @@ class RecordingSerial(FakeSerial):
 
 @pytest.fixture
 def events(monkeypatch):
-    """Ordered log of writes and sleeps. Sleeps are recorded instead of executed."""
+    """Ordered log of writes and sleeps. Sleeps are recorded instead of executed.
+
+    Every reading of the clock is 10 ms after the previous one. A step that waits for
+    output that never arrives therefore reaches its time limit after a few milliseconds.
+    """
     log = []
     monkeypatch.setattr(time, "sleep", lambda seconds: log.append(("sleep", seconds)))
+    clock = itertools.count()
+    monkeypatch.setattr(time, "monotonic", lambda: next(clock) / 100)
     return log
 
 
@@ -97,6 +107,56 @@ def test_bootup_login_sends_credentials(events):
         ("write", b"new2day\n"),
         ("sleep", 0.1),
     ]
+
+
+def _boot_via_tftp(ser, model, cancel=None):
+    boot_via_tftp(
+        ser,
+        ipaddress.ip_interface("192.168.1.70/24"),
+        "initramfs.bin",
+        ipaddress.ip_interface("192.168.1.254/24"),
+        model,
+        cancel or threading.Event(),
+    )
+
+
+def _tftpboot_command(model):
+    return b"tftpboot " + model.tftp_load_address + b" 192.168.1.70:initramfs.bin\n"
+
+
+def _writes_until_tftpboot(model):
+    return [
+        ("write", b"setenv ipaddr 192.168.1.254\n"),
+        ("write", b"setenv netmask 255.255.255.0\n"),
+        ("write", b"setenv serverip 192.168.1.70\n"),
+        ("write", b"setenv gatewayip 192.168.1.70\n"),
+        ("write", _tftpboot_command(model)),
+    ]
+
+
+@pytest.mark.parametrize("model", SUPPORTED_MODELS, ids=lambda model: model.name)
+def test_boot_via_tftp_pauses_after_the_transfer_and_between_bootm_commands(events, model):
+    """tests/test_models.py pins the commands and pauses in `bootm_sequence`."""
+    transfer = b"tftpboot\r\nLoading: ####\r\nBytes transferred = 6291456 (600000 hex)\r\n"
+    _boot_via_tftp(RecordingSerial(events, responses={_tftpboot_command(model): transfer}), model)
+
+    expected = [*_writes_until_tftpboot(model), ("sleep", 1)]
+    for command, pause in model.bootm_sequence:
+        expected.append(("write", command))
+        if pause:
+            expected.append(("sleep", pause))
+    assert events == expected
+
+
+@pytest.mark.parametrize("model", SUPPORTED_MODELS, ids=lambda model: model.name)
+def test_boot_via_tftp_does_not_boot_before_the_transfer_has_finished(events, model):
+    """bootm would run an image that is only partly in RAM."""
+    transfer = b"tftpboot\r\nLoading: T T T\r\nRetry count exceeded; starting again\r\n"
+    ser = RecordingSerial(events, responses={_tftpboot_command(model): transfer})
+    with pytest.raises(SerialTimeoutError, match="TFTP transfer"):
+        _boot_via_tftp(ser, model)
+    assert ser.in_waiting == 0, "the output of the unfinished transfer must have been read"
+    assert events == _writes_until_tftpboot(model)
 
 
 class CancellingSerial(RecordingSerial):

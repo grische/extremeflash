@@ -209,15 +209,21 @@ def boot_via_tftp(
         b"tftpboot " + model.tftp_load_address + b" " + tftp_ip_str + b":" + tftp_file.encode("ascii") + b"\n",
     )
 
-    # wait until TFTP transfer is complete
-    while True:
-        if cancel.is_set():
-            raise OperationCancelled("cancel set before the TFTP transfer was complete")
-        line = readline_from_serial(ser)
-
-        if "Bytes transferred" in line:
-            time.sleep(1)
-            break
+    # TODO: a failed transfer ends in the timeout of this read. The "Retry count exceeded"
+    # messages that U-Boot prints in this case are not evaluated here.
+    # wait until TFTP transfer is complete (timeout=120: 2x expected transfer time
+    # for ~6 MB initramfs at conservative throughput)
+    read_until(
+        ser,
+        predicates={"transferred": lambda line: "Bytes transferred" in line},
+        cancel=cancel,
+        timeout=120,
+        waiting_for=(
+            f"the TFTP transfer of {tftp_file} to finish "
+            f"(can the access point reach UDP port 69 of the local IP {tftp_ip.ip}?)"
+        ),
+    )
+    time.sleep(1)
 
     for cmd, sleep in model.bootm_sequence:
         write_to_serial(ser, cmd, sleep=sleep)
