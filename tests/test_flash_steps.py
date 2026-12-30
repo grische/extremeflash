@@ -1,7 +1,17 @@
-"""Tests that pin the serial conversation of the steps in `flash_steps.py`.
+"""Tests that pin the serial conversation of every step in `flash_steps.py`.
 
-The writes and sleeps of a step are recorded in one ordered list. A change in content,
-order or duration fails a test.
+They pin the following properties:
+
+  - The writes and sleeps of each step, recorded in one ordered list. A change in content,
+    order or duration fails a test. Sleeps inside `read_until_prompt` are not covered,
+    because the scripted output is already waiting when it is called.
+  - The time limit of each `read_until` and `read_until_prompt` call, and the message of
+    the error after it has elapsed. `bootup_interrupt` calls neither and has no limit.
+  - The console messages that end a step, and those that must not end it.
+
+`tests/test_bootup_set_boot_openwrt.py` covers the responses to `printenv` and `saveenv`
+in more detail. `tests/test_boot_via_tftp.py` compares the bytes of `boot_via_tftp` with
+golden fixtures.
 """
 
 import ipaddress
@@ -12,6 +22,7 @@ import time
 
 import pytest
 
+from extremeflash import flash_steps
 from extremeflash.exceptions import OperationCancelled, SerialTimeoutError, UBootError
 from extremeflash.flash_steps import (
     boot_set_ips,
@@ -283,6 +294,36 @@ class CancellingSerial(RecordingSerial):
         return super().in_waiting
 
 
+@pytest.mark.parametrize(
+    "step,expected",
+    [
+        (bootup_login_verification, "30 s while waiting for the U-Boot prompt after the login .*password"),
+        (bootup_set_boot_openwrt, "10 s while waiting for the U-Boot prompt after printenv"),
+        (
+            lambda ser, cancel: boot_via_tftp(
+                ser,
+                ipaddress.ip_interface("192.168.1.70/24"),
+                "initramfs.bin",
+                ipaddress.ip_interface("192.168.1.254/24"),
+                SUPPORTED_MODELS[0],
+                cancel,
+            ),
+            "120 s while waiting for the TFTP transfer of initramfs.bin to finish .*UDP port 69 .*192.168.1.70",
+        ),
+        (wait_for_ramboot, "60 s while waiting for the kernel"),
+        (boot_wait_for_brlan, "180 s while waiting for .*br-lan"),
+        (keep_logging_until_reboot, "900 s while waiting for sysupgrade to finish .*do not power off"),
+    ],
+)
+def test_timeout_message_names_the_step(events, monkeypatch, step, expected):
+    # Every reading of the clock is one hour after the previous one, so the limit of each
+    # step has elapsed at its first check.
+    clock = itertools.count(step=3600)
+    monkeypatch.setattr(time, "monotonic", lambda: float(next(clock)))
+    with pytest.raises(SerialTimeoutError, match=f"^Timed out after {expected}"):
+        step(RecordingSerial(events), threading.Event())
+
+
 # Literal text and not UBOOT_PROMPTS. Removing a prompt from there must fail a test.
 @pytest.mark.parametrize("prompt", [b"Boot (PRI)->", b"Boot (BAK)->"])
 def test_bootup_login_verification_accepts_both_prompts(events, prompt):
@@ -408,6 +449,94 @@ def test_keep_logging_until_reboot_does_not_report_a_failed_upgrade_as_successfu
     ser = RecordingSerial(events, [b"Upgrade failed\r\n", b"reboot: Restarting system\r\n"])
     keep_logging_until_reboot(ser, threading.Event())
     assert "Flashing successful." not in caplog.text
+
+
+@pytest.fixture
+def time_limits(events, monkeypatch):
+    """Names and time limits of the read calls of a step. Every call takes 1 s.
+
+    Apart from that, time only passes in time.sleep(). Use a serial port with a timeout,
+    so that waiting for missing output takes time and ends at the limit.
+    """
+    limits = []
+    now = 0.0
+
+    def sleep(seconds):
+        nonlocal now
+        now += seconds
+
+    monkeypatch.setattr(time, "sleep", sleep)
+    monkeypatch.setattr(time, "monotonic", lambda: now)
+
+    def record_calls(name):
+        read = getattr(flash_steps, name)
+
+        def wrapper(*args, timeout, **kwargs):
+            nonlocal now
+            limits.append((name, timeout))
+            result = read(*args, timeout=timeout, **kwargs)
+            now += 1
+            return result
+
+        monkeypatch.setattr(flash_steps, name, wrapper)
+
+    record_calls("read_until")
+    record_calls("read_until_prompt")
+    return limits
+
+
+@pytest.mark.parametrize(
+    "step,output,expected",
+    [
+        (
+            bootup_login,
+            [b"[30s timeout]\r\n", b"password: new2day\r\n"],
+            [("read_until", None), ("read_until", None)],
+        ),
+        (bootup_login_verification, [b"Boot (PRI)->"], [("read_until_prompt", 30)]),
+        (
+            wait_for_ramboot,
+            [RETRY_LINE, b"## Booting kernel from FIT Image at 01000000 ...\r\n"],
+            [("read_until", 60), ("read_until", 60)],
+        ),
+        (boot_wait_for_brlan, [FORWARDING], [("read_until", 180), ("read_until", 5)]),
+        (
+            boot_wait_for_brlan,
+            [FORWARDING, LINK_DOWN, FORWARDING],
+            [("read_until", 180), ("read_until", 5), ("read_until", 178), ("read_until", 5)],
+        ),
+        (
+            keep_logging_until_reboot,
+            [b"Upgrade completed\r\n", b"reboot: Restarting system\r\n"],
+            [("read_until", 900), ("read_until", 900)],
+        ),
+    ],
+)
+def test_time_limits(events, time_limits, step, output, expected):
+    step(RecordingSerial(events, output, timeout=1), CancelAfterChecks())
+    assert time_limits == expected
+
+
+def test_time_limit_of_boot_via_tftp(events, time_limits):
+    model = SUPPORTED_MODELS[0]
+    responses = {_tftpboot_command(model): b"tftpboot\r\nBytes transferred = 6291456 (600000 hex)\r\n"}
+    _boot_via_tftp(RecordingSerial(events, responses=responses, timeout=1), model)
+    assert time_limits == [("read_until", 120)]
+
+
+@pytest.mark.parametrize("model_name,saveenv_limit", [("AP3710", 4), ("AP3715", 12), ("AP3825", 4), ("AP3935", 4)])
+def test_time_limits_of_bootup_set_boot_openwrt(events, time_limits, model_name, saveenv_limit):
+    """The marker and the prompt after saveenv share one limit. The marker takes 1 s of it."""
+    responses = {
+        b"printenv\n": b"MODEL=" + model_name.encode("ascii") + b"i\r\nBoot (PRI)->",
+        b"saveenv\n": b"Writing to Flash... done\r\nBoot (PRI)->",
+    }
+    bootup_set_boot_openwrt(RecordingSerial(events, responses=responses, timeout=1), threading.Event())
+    assert time_limits == [
+        ("read_until_prompt", 10),
+        ("read_until", saveenv_limit),
+        ("read_until_prompt", saveenv_limit - 1),
+    ]
 
 
 SET_IP_COMMANDS = [
