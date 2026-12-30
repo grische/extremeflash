@@ -11,6 +11,7 @@ from unittest.mock import MagicMock
 import pytest
 import serial
 
+from extremeflash import flash_session
 from extremeflash.exceptions import (
     ConfigError,
     OperationCancelled,
@@ -20,6 +21,7 @@ from extremeflash.exceptions import (
     UBootError,
 )
 from extremeflash.flash_session import FlashSession
+from extremeflash.models import SUPPORTED_MODELS
 
 from .fakes import FakeSerial
 
@@ -539,3 +541,140 @@ def test_keyboard_interrupt_aborts_ssh_after_the_serial_side_has_returned(env, m
         assert abort_seen == [True]
     finally:
         session.ssh_abort.set()  # ends the SSH thread if run() did not do it
+
+
+# Success
+
+
+class ScriptedAccessPoint(FakeSerial):
+    """FakeSerial that answers each written command like an AP3710 during a flash."""
+
+    RESPONSES = {
+        b"x": b"[30s timeout]\r\n",
+        b"new2day\n": b"password: new2day\r\nBoot (PRI)->",
+        b"printenv\n": b"printenv\r\nMODEL=AP3710i\r\nBoot (PRI)->",
+        b"saveenv\n": b"Writing to Flash... done\r\nBoot (PRI)->",
+        b"tftpboot 0x1000000 192.168.1.70:initramfs.bin\n": b"tftpboot\r\nBytes transferred = 6291456\r\n",
+        b"bootm\n": (
+            b"bootm\r\n"
+            b"## Booting kernel from FIT Image at 01000000 ...\r\n"
+            b"br-lan: port 1(eth0) entered forwarding state\r\n"
+        ),
+        b"\n": b"\r\nBusyBox v1.37.0 built-in shell (ash)\r\n\r\nroot@OpenWrt:~# ",
+        b"ip address del 192.168.1.1 dev br-lan\n": b"root@OpenWrt:~# ",
+        b"ip address add 192.168.1.254/24 dev br-lan\n": b"root@OpenWrt:~# ",
+        b"ip -4 address show\n": b"    inet 192.168.1.254/24 scope global br-lan\r\nroot@OpenWrt:~# ",
+    }
+
+    def __init__(self):
+        super().__init__([b"U-Boot 2009\r\nHit 'd' for diagnostics"], timeout=1, responses=self.RESPONSES)
+
+
+STEPS = [
+    "bootup_interrupt",
+    "bootup_login",
+    "bootup_login_verification",
+    "bootup_set_boot_openwrt",
+    "boot_via_tftp",
+    "wait_for_ramboot",
+    "boot_wait_for_brlan",
+    "boot_set_ips",
+    "keep_logging_until_reboot",
+]
+
+
+@pytest.mark.parametrize("dryrun", [False, True])
+def test_complete_run(env, log, monkeypatch, virtual_time, dryrun):
+    env.serial = ScriptedAccessPoint()
+    fake_tftp_server = env.tftp_server
+    messages_before_tftp_stop = []
+
+    @contextlib.contextmanager
+    def tftp_server(path, listenip):
+        with fake_tftp_server(path, listenip):
+            yield
+            messages_before_tftp_stop.extend(log.messages)
+
+    env.tftp_server = tftp_server
+    opened_ports = []
+    ssh_calls = []
+    ssh_finished = threading.Event()
+
+    sequence = []
+
+    def record_calls(name):
+        step = getattr(flash_session, name)
+
+        def wrapper(*args):
+            sequence.append(name)
+            assert session.cancel in args, f"{name} cannot be cancelled"
+            if name == "keep_logging_until_reboot":
+                # The virtual time limit of this step elapses faster than the SSH thread can react.
+                assert ssh_finished.wait(10), "the SSH side did not finish"
+            return step(*args)
+
+        monkeypatch.setattr(flash_session, name, wrapper)
+
+    for name in STEPS:
+        record_calls(name)
+
+    def serial_factory(port):
+        opened_ports.append(port)
+        return env.serial
+
+    def ssh_flash(firmware_path, ap_ip, *, ready, abort, **kwargs):
+        assert ready.wait(10), "the AP did not become ready"
+        assert not abort.is_set()
+        ssh_calls.append((firmware_path, ap_ip, kwargs))
+        if not dryrun:  # sysupgrade --test does not write the image
+            env.serial.inject(b"Upgrade completed\r\n")
+        env.serial.inject(b"reboot: Restarting system\r\n")
+        ssh_finished.set()
+
+    session = env.session(
+        serial_factory=serial_factory,
+        ssh_flash=ssh_flash,
+        dryrun=dryrun,
+        ssh_connect_timeout=1.0,
+        ssh_banner_timeout=2.0,
+    )
+    set_ssh_ready = session.ssh_ready.set
+
+    def record_ssh_ready():
+        sequence.append("ssh_ready")
+        set_ssh_ready()
+
+    monkeypatch.setattr(session.ssh_ready, "set", record_ssh_ready)
+    session.run()
+
+    # A skipped wait step does not change the writes, because the next step reads over its output.
+    # The SSH side must not connect before the AP has its IP address.
+    assert sequence == [*STEPS[:-1], "ssh_ready", STEPS[-1]]
+    assert opened_ports == ["/dev/fakeserial"]
+    assert ssh_calls == [
+        (str(env.sysupgrade), "192.168.1.254", {"dryrun": dryrun, "connect_timeout": 1.0, "banner_timeout": 2.0})
+    ]
+    assert env.tftp_events == [("start", env.initramfs, "192.168.1.70"), ("stop",)]
+    assert env.serial.writes == [
+        b"x",
+        b"admin\n",
+        b"new2day\n",
+        b"printenv\n",
+        b'setenv boot_openwrt "' + SUPPORTED_MODELS[0].boot_openwrt_params + b'"\n',
+        b'setenv bootcmd "run boot_openwrt"\n',
+        *([] if dryrun else [b"saveenv\n"]),
+        b"setenv ipaddr 192.168.1.254\n",
+        b"setenv netmask 255.255.255.0\n",
+        b"setenv serverip 192.168.1.70\n",
+        b"setenv gatewayip 192.168.1.70\n",
+        b"tftpboot 0x1000000 192.168.1.70:initramfs.bin\n",
+        b"bootm\n",
+        b"\n",
+        b"ip address del 192.168.1.1 dev br-lan\n",
+        b"ip address add 192.168.1.254/24 dev br-lan\n",
+        b"ip -4 address show\n",
+    ]
+    assert ("Flashing successful." in log.text) is not dryrun
+    assert log.messages[-1].startswith(SUCCESS_MESSAGE)
+    assert messages_before_tftp_stop == log.messages
+    env.assert_stopped()
