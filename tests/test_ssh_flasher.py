@@ -154,6 +154,21 @@ def test_reports_that_the_upgrade_has_started(fakes, caplog, stderr, is_logged):
     assert ("Flashing in progress..." in caplog.messages) is is_logged
 
 
+@pytest.mark.parametrize(
+    "stdout,stderr",
+    [(b"verifying \xff", b"Commencing upgrade"), (b"", b"\xff Commencing upgrade")],
+    ids=["stdout", "stderr"],
+)
+def test_output_of_sysupgrade_that_is_not_utf_8_is_escaped(fakes, caplog, stdout, stderr):
+    """sysupgrade has already run at this point, so its output must not cause a failure."""
+    caplog.set_level(logging.DEBUG)
+    fakes.channel.makefile.return_value.read.return_value = stdout
+    fakes.channel.makefile_stderr.return_value.read.return_value = stderr
+    _run()
+    assert "\\xff" in caplog.text
+    assert "Flashing in progress..." in caplog.messages
+
+
 def test_connect_failure_becomes_ssh_flash_error(fakes):
     refused = ConnectionRefusedError(111, "Connection refused")
     fakes.create_connection.side_effect = refused

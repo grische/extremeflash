@@ -96,8 +96,8 @@ def run_ssh_flash(
             stderr = chan.makefile_stderr("r")
 
             chan.exec_command(sysupgrade_command)
-            sysupgrade_stdout = stdout.read().decode()
-            sysupgrade_stderr = stderr.read().decode()
+            sysupgrade_stdout = stdout.read().decode(errors="backslashreplace")
+            sysupgrade_stderr = stderr.read().decode(errors="backslashreplace")
             logger.debug("sysupgrade stdout: %s", sysupgrade_stdout)
             logger.debug("sysupgrade stderr: %s", sysupgrade_stderr)
 
