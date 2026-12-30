@@ -4,6 +4,7 @@
     several named predicates.
   - `read_until_prompt` reads raw bytes until a prompt appears. The U-Boot prompt has
     no trailing newline, so `readline()` would only return it after the port timeout.
+  - `write_to_serial` sends a command and returns the next line in the receive buffer.
 
 Cancellation: `read_until` and `read_until_prompt` check `cancel` before every blocking
 read. If it is set during a read, they raise the exception after this read has returned.
@@ -168,6 +169,15 @@ def read_until_prompt(
 
 
 def write_to_serial(ser: SerialPort, text: bytes, sleep: float = 0) -> str:
+    """Send `text`, wait `sleep` seconds and return the next line in the receive buffer.
+
+    That line is usually the echo of the command and not its result. It can also be older
+    output that nobody has read yet. The result is empty if the device sends nothing.
+
+    The read returns at a newline or after the device has sent nothing for one port timeout.
+    It has no other limit, so output that keeps arriving without a newline extends it. It
+    does not check `cancel`.
+    """
     ser.write(text)
     if sleep > 0:
         time.sleep(sleep)
