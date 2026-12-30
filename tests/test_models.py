@@ -1,8 +1,10 @@
 """Unit tests for the ApModel registry.
 
-Pins the boot command of each model, because a wrong value can make an access point
-unbootable.
+Pins the per-model byte sequences and timing values, because a wrong value can make
+an access point unbootable.
 """
+
+import pytest
 
 from extremeflash.models import SUPPORTED_MODELS, ApModel
 
@@ -61,4 +63,47 @@ def test_ap3825_boot_openwrt_params():
 def test_ap3935_boot_openwrt_params():
     assert _by_name("AP3935").boot_openwrt_params == (
         b"sf probe 0; sf read 0x41500000 0x003c0000 0x00e10000; bootm 0x41500000"
+    )
+
+
+@pytest.mark.parametrize(
+    "name,expected_address",
+    [
+        ("AP3710", b"0x1000000"),
+        ("AP3715", b"0x2000000"),
+        ("AP3825", b"0x2000000"),
+        ("AP3935", b"0x42000000"),
+    ],
+)
+def test_tftp_load_addresses(name, expected_address):
+    assert _by_name(name).tftp_load_address == expected_address
+
+
+def test_ap3710_bootm_sequence():
+    assert _by_name("AP3710").bootm_sequence == ((b"bootm\n", 0.1),)
+
+
+def test_ap3715_bootm_sequence():
+    assert _by_name("AP3715").bootm_sequence == ((b"bootm\n", 0.1),)
+
+
+def test_ap3825_bootm_sequence():
+    assert _by_name("AP3825").bootm_sequence == (
+        (b"interrupts off\n", 0),
+        (b"bootm start 0x2000000\n", 0.2),
+        (b"bootm loados\n", 2),
+        (b"fdt resize\n", 0.1),
+        (b"fdt boardsetup\n", 0.1),
+        (b"fdt chosen\n", 0.1),
+        (b"bootm prep\n", 0.1),
+        (b"bootm go\n", 0.1),
+    )
+
+
+def test_ap3935_bootm_sequence():
+    assert _by_name("AP3935").bootm_sequence == (
+        (b"bootm start 0x42000000\n", 0.2),
+        (b"bootm loados\n", 2),
+        (b"bootm prep\n", 0.1),
+        (b"bootm go\n", 0.1),
     )

@@ -1,7 +1,8 @@
 """Registry of the supported access point models and their U-Boot behavior.
 
 Each `ApModel` records the U-Boot quirks for one Extreme Networks / Enterasys access
-point family: how the OpenWRT boot env-var is constructed.
+point family: how the OpenWRT boot env-var is constructed, what RAM address to load
+the initramfs into via TFTP, and the post-load `bootm` step sequence.
 
 Detection:
   - `get_model_from_printenv(printenv)` matches against the U-Boot `MODEL=...`
@@ -22,16 +23,24 @@ class ApModel:
 
     name: str
     boot_openwrt_params: bytes
+    tftp_load_address: bytes
+    bootm_sequence: tuple[tuple[bytes, float], ...]  # (cmd_with_newline, sleep_after)
 
 
 _AP3710 = ApModel(
     name="AP3710",
     boot_openwrt_params=b"setenv bootargs; cp.b 0xee000000 0x1000000 0x1000000; bootm 0x1000000",
+    tftp_load_address=b"0x1000000",
+    # See https://git.openwrt.org/?p=openwrt/openwrt.git;a=commit;h=765f66810a3324cc35fa6471ee8eeee335ba8c2b
+    bootm_sequence=((b"bootm\n", 0.1),),
 )
 
 _AP3715 = ApModel(
     name="AP3715",
     boot_openwrt_params=b"sf probe 0;sf read 0x2000000 0x140000 0x1000000;bootm 0x2000000;",
+    # Same RAM address that boot_openwrt_params copies the SPI flash contents to.
+    tftp_load_address=b"0x2000000",
+    bootm_sequence=((b"bootm\n", 0.1),),
 )
 
 _AP3825 = ApModel(
@@ -52,12 +61,33 @@ _AP3825 = ApModel(
         b"bootm prep;"
         b"bootm go;"
     ),
+    tftp_load_address=b"0x2000000",
+    # Step manually through bootm to avoid fdt relocation.
+    # https://git.openwrt.org/?p=openwrt/openwrt.git;a=commit;h=7e614820a89208c4e91a3a5f9de07a5402accdaa
+    bootm_sequence=(
+        (b"interrupts off\n", 0),
+        (b"bootm start 0x2000000\n", 0.2),
+        (b"bootm loados\n", 2),
+        (b"fdt resize\n", 0.1),
+        (b"fdt boardsetup\n", 0.1),
+        (b"fdt chosen\n", 0.1),
+        (b"bootm prep\n", 0.1),
+        (b"bootm go\n", 0.1),
+    ),
 )
 
 _AP3935 = ApModel(
     name="AP3935",
     # https://git.openwrt.org/?p=openwrt/openwrt.git;a=commit;h=3aef61060e3f51aa43fe494d5ff173e81dd43003
     boot_openwrt_params=b"sf probe 0; sf read 0x41500000 0x003c0000 0x00e10000; bootm 0x41500000",
+    tftp_load_address=b"0x42000000",
+    # Step manually through bootm to avoid fdt relocation.
+    bootm_sequence=(
+        (b"bootm start 0x42000000\n", 0.2),
+        (b"bootm loados\n", 2),
+        (b"bootm prep\n", 0.1),
+        (b"bootm go\n", 0.1),
+    ),
 )
 
 

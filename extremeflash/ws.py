@@ -120,14 +120,11 @@ def boot_via_tftp(
     write_to_serial(ser, b"setenv serverip " + tftp_ip_str + b"\n")
     write_to_serial(ser, b"setenv gatewayip " + tftp_ip_str + b"\n")
     logging.info("Did setup TFTP Boot.")
-    if model.name == "AP3710":
-        write_to_serial(ser, b"tftpboot 0x1000000 " + tftp_ip_str + b":" + tftp_file.encode("ascii") + b"\n")
-    elif model.name == "AP3935":
-        write_to_serial(ser, b"tftpboot 0x42000000 " + tftp_ip_str + b":" + tftp_file.encode("ascii") + b"\n")
-    elif model.name in ["AP3715", "AP3825"]:
-        write_to_serial(ser, b"tftpboot 0x2000000 " + tftp_ip_str + b":" + tftp_file.encode("ascii") + b"\n")
-    else:
-        raise RuntimeError(f"Unknown model {model.name}")
+    write_to_serial(
+        ser,
+        b"tftpboot " + model.tftp_load_address + b" " + tftp_ip_str + b":" + tftp_file.encode("ascii") + b"\n",
+    )
+
     # wait until TFTP transfer is complete
     while event_keep_serial_active.is_set():
         line = readline_from_serial(ser)
@@ -135,27 +132,9 @@ def boot_via_tftp(
         if "Bytes transferred" in line:
             time.sleep(1)
             break
-    if model.name == "AP3825":
-        # Note: We must step through the `bootm` process manually to avoid fdt relocation.
-        # https://git.openwrt.org/?p=openwrt/openwrt.git;a=commit;h=7e614820a89208c4e91a3a5f9de07a5402accdaa
-        write_to_serial(ser, b"interrupts off\n")
-        write_to_serial(ser, b"bootm start 0x2000000\n", sleep=0.2)
-        write_to_serial(ser, b"bootm loados\n", sleep=2)
-        write_to_serial(ser, b"fdt resize\n", sleep=0.1)
-        write_to_serial(ser, b"fdt boardsetup\n", sleep=0.1)
-        write_to_serial(ser, b"fdt chosen\n", sleep=0.1)
-        write_to_serial(ser, b"bootm prep\n", sleep=0.1)
-        write_to_serial(ser, b"bootm go\n", sleep=0.1)
-    elif model.name == "AP3935":
-        # Note: We must step through the `bootm` process manually to avoid fdt relocation.
-        # https://git.openwrt.org/?p=openwrt/openwrt.git;a=commit;h=3aef61060e3f51aa43fe494d5ff173e81dd43003
-        write_to_serial(ser, b"bootm start 0x42000000\n", sleep=0.2)
-        write_to_serial(ser, b"bootm loados\n", sleep=2)
-        write_to_serial(ser, b"bootm prep\n", sleep=0.1)
-        write_to_serial(ser, b"bootm go\n", sleep=0.1)
-    elif model.name in ["AP3715", "AP3710"]:
-        # See https://git.openwrt.org/?p=openwrt/openwrt.git;a=commit;h=765f66810a3324cc35fa6471ee8eeee335ba8c2b
-        write_to_serial(ser, b"bootm\n", sleep=0.1)
+
+    for cmd, sleep in model.bootm_sequence:
+        write_to_serial(ser, cmd, sleep=sleep)
 
     logging.info("Starting TFTP Boot.")
 
