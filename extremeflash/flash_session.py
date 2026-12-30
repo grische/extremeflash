@@ -67,6 +67,8 @@ class SshFlash(Protocol):  # pylint: disable=too-few-public-methods
         ready: threading.Event,
         abort: threading.Event,
         dryrun: bool,
+        connect_timeout: float,
+        banner_timeout: float,
     ) -> None: ...
 
 
@@ -79,6 +81,10 @@ def _open_serial_port(port: str) -> AbstractContextManager[SerialPort]:
 class FlashSession:
     """One flash run. All cancel state, failure state, and lifecycle live here."""
 
+    # Provisional values that have not been tuned on hardware.
+    DEFAULT_SSH_CONNECT_TIMEOUT = 30.0
+    DEFAULT_SSH_BANNER_TIMEOUT = 15.0
+
     def __init__(
         self,
         serial_port: str,
@@ -88,6 +94,8 @@ class FlashSession:
         ap_ip: Optional[Union[str, IPInterface]] = None,
         *,
         dryrun: bool = False,
+        ssh_connect_timeout: float = DEFAULT_SSH_CONNECT_TIMEOUT,
+        ssh_banner_timeout: float = DEFAULT_SSH_BANNER_TIMEOUT,
         serial_factory: Optional[SerialFactory] = None,
         tftp_server_factory: Optional[TftpServerFactory] = None,
         ssh_flash: Optional[SshFlash] = None,
@@ -109,6 +117,8 @@ class FlashSession:
                 raise ConfigError(f"The {description} image {path} does not exist or is not a file.")
 
         self.dryrun = dryrun
+        self.ssh_connect_timeout = ssh_connect_timeout
+        self.ssh_banner_timeout = ssh_banner_timeout
 
         self._serial_factory: SerialFactory = _open_serial_port if serial_factory is None else serial_factory
         self._tftp_server_factory: TftpServerFactory = (
@@ -181,6 +191,8 @@ class FlashSession:
             ready=self.ssh_ready,
             abort=self.ssh_abort,
             dryrun=self.dryrun,
+            connect_timeout=self.ssh_connect_timeout,
+            banner_timeout=self.ssh_banner_timeout,
         )
 
     def _run_serial(self) -> None:

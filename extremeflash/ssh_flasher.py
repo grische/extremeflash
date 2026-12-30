@@ -1,6 +1,14 @@
-"""Upload the sysupgrade image over SSH and run sysupgrade."""
+"""SSH-based sysupgrade upload + remote-exec.
+
+Cancellation: `run_ssh_flash` checks `abort` before it connects. A call that is already
+running is not interrupted, because neither `socket.create_connection` nor paramiko and
+scp offer a way to do that. The TCP connect ends after `connect_timeout` at the latest,
+but this is a timeout and not a reaction to `abort`. Run this function in a daemon thread,
+so that a hanging call does not block interpreter exit.
+"""
 
 import logging
+import socket
 import threading
 
 import paramiko
@@ -18,6 +26,8 @@ def run_ssh_flash(
     ready: threading.Event,
     abort: threading.Event,
     dryrun: bool,
+    connect_timeout: float,
+    banner_timeout: float,
 ) -> None:
     """Wait for `ready`, then upload the sysupgrade image via SCP and run it.
 
@@ -33,7 +43,13 @@ def run_ssh_flash(
     if abort.is_set():
         raise OperationCancelled("abort set before the SSH connection")
     logger.info("SSH Starting")
-    with paramiko.Transport(ap_ip) as transport:
+
+    sock = socket.create_connection((ap_ip, 22), timeout=connect_timeout)
+
+    # `sock` is a context manager of its own because Transport.close() does not close
+    # the socket if the transport was never started.
+    with sock, paramiko.Transport(sock) as transport:
+        transport.banner_timeout = banner_timeout
         transport.connect()  # ignoring all security
         transport.auth_none("root")  # password-less login
 
