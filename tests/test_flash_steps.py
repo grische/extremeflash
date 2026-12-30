@@ -20,6 +20,7 @@ from extremeflash.flash_steps import (
     bootup_interrupt,
     bootup_login,
     bootup_login_verification,
+    bootup_set_boot_openwrt,
     keep_logging_until_reboot,
     wait_for_ramboot,
 )
@@ -115,6 +116,30 @@ def test_bootup_login_sends_credentials(events):
         ("write", b"new2day\n"),
         ("sleep", 0.1),
     ]
+
+
+@pytest.mark.parametrize("dryrun", [False, True])
+@pytest.mark.parametrize("model", SUPPORTED_MODELS, ids=lambda model: model.name)
+def test_bootup_set_boot_openwrt_sends_environment(events, model, dryrun):
+    ser = RecordingSerial(
+        events,
+        responses={
+            b"printenv\n": b"MODEL=" + model.name.encode("ascii") + b"i\r\nBoot (PRI)->",
+            b"saveenv\n": b"Writing to Flash... done\r\nBoot (PRI)->",
+        },
+    )
+    assert bootup_set_boot_openwrt(ser, threading.Event(), dryrun) is model
+
+    expected = [
+        ("write", b"printenv\n"),
+        ("write", b'setenv boot_openwrt "' + model.boot_openwrt_params + b'"\n'),
+        ("sleep", 0.5),
+        ("write", b'setenv bootcmd "run boot_openwrt"\n'),
+        ("sleep", 0.5),
+    ]
+    if not dryrun:
+        expected.append(("write", b"saveenv\n"))
+    assert events == expected
 
 
 def _boot_via_tftp(ser, model, cancel=None):

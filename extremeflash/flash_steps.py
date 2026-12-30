@@ -142,7 +142,10 @@ def bootup_login_verification(ser: SerialPort, cancel: Event):
 
 def bootup_set_boot_openwrt(ser: SerialPort, cancel: Event, dryrun: bool = False) -> ApModel:
     """Read U-Boot env via `printenv`, set `boot_openwrt`/`bootcmd` if needed,
-    persist with `saveenv`. Detects model from `printenv` output."""
+    persist with `saveenv`. Detects model from `printenv` output.
+
+    Returns only after U-Boot has finished writing the environment and accepts commands
+    again."""
     ser.write(b"printenv\n")
     # Read printenv output until the U-Boot prompt (no trailing newline) closes
     # the response. Use read_until_prompt because the prompt has no \r\n.
@@ -183,19 +186,38 @@ def bootup_set_boot_openwrt(ser: SerialPort, cancel: Event, dryrun: bool = False
         return model
 
     ser.write(b"saveenv\n")
-    time.sleep(model.saveenv_wait_seconds)
-
-    saveenv_return = ser.read(ser.in_waiting).decode("ascii")
-    log_serial(saveenv_return)
-
-    save_env_success = False
-
-    for msg in ["Writing to Flash", "Writing to NAND", "Writing to redundant NAND"]:
-        if msg in saveenv_return:
-            save_env_success = True
-            break
-    if not save_env_success:
-        raise UBootError("saveenv did not successfully write to flash")
+    # The limit covers both waits below: 4 s for most models, 12 s for the slower AP3715
+    # SPI flash.
+    saveenv_timeout = 2 * model.saveenv_wait_seconds
+    deadline = time.monotonic() + saveenv_timeout
+    missing_output = "'Writing to ...' message"
+    try:
+        # Wait for one of the three "Writing to ..." success markers. The prompt that
+        # follows the last setenv command is still unread. Reading up to the marker skips it.
+        read_until(
+            ser,
+            predicates={
+                "flash": lambda line: "Writing to Flash" in line,
+                "nand": lambda line: "Writing to NAND" in line,
+                "rnand": lambda line: "Writing to redundant NAND" in line,
+            },
+            cancel=cancel,
+            timeout=saveenv_timeout,
+            waiting_for="saveenv to write to flash",
+        )
+        # U-Boot prints the marker before it writes, and it does not read its UART during
+        # the write. A command that is sent before the prompt appears loses characters.
+        missing_output = "U-Boot prompt"
+        read_until_prompt(
+            ser,
+            prompts=UBOOT_PROMPTS,
+            cancel=cancel,
+            timeout=max(0.0, deadline - time.monotonic()),
+            waiting_for="the U-Boot prompt after saveenv",
+        )
+    except SerialTimeoutError as exc:
+        # The message of `exc` only names the part of the limit that was left for the second wait.
+        raise UBootError(f"saveenv did not finish within {saveenv_timeout:g} s: no {missing_output} appeared") from exc
 
     return model
 
