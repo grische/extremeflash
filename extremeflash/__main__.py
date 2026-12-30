@@ -13,7 +13,7 @@ from .serial_console import BAUDRATE
 logger = logging.getLogger(__name__)
 
 
-def test_serial_port(potential_serial_port):
+def check_serial_port(potential_serial_port):
     # Use `with` so the probe-open closes its file descriptor immediately.
     with serial.Serial(port=potential_serial_port, baudrate=BAUDRATE, timeout=5):
         pass
@@ -31,7 +31,7 @@ def find_serial_port():
     ]
     for potential_serial_port in common_serial_ports:
         try:
-            test_serial_port(potential_serial_port)
+            check_serial_port(potential_serial_port)
             return potential_serial_port
         except serial.serialutil.SerialException as e:
             if "FileNotFoundError" in str(e) or "No such file or directory" in str(  # Windows
@@ -60,7 +60,7 @@ def run():
         "-p",
         "--port",
         action="store",
-        type=test_serial_port,
+        type=check_serial_port,
         help="The serial port to use to communicate with the access point",
         required=False,
     )
