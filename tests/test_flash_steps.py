@@ -15,6 +15,7 @@ import pytest
 from extremeflash.exceptions import OperationCancelled, SerialTimeoutError, UBootError
 from extremeflash.flash_steps import (
     boot_via_tftp,
+    boot_wait_for_brlan,
     bootup_interrupt,
     bootup_login,
     wait_for_ramboot,
@@ -232,3 +233,24 @@ class CancellingSerial(RecordingSerial):
     def in_waiting(self):
         self._check_cancel()
         return super().in_waiting
+
+
+@pytest.mark.parametrize(
+    "ready_line",
+    [
+        b"IPv6: ADDRCONF(NETDEV_CHANGE): br-lan: link becomes ready\r\n",
+        b"br-lan: port 1(eth0) entered forwarding state\r\n",
+    ],
+    ids=["OpenWrt 22.03", "OpenWrt 24.10"],
+)
+def test_boot_wait_for_brlan_pauses_after_the_bridge_is_ready(events, ready_line):
+    """The default IP is sometimes not reachable yet when the message appears."""
+    earlier_lines = [
+        b"IPv6: ADDRCONF(NETDEV_CHANGE): eth0: link becomes ready\r\n",
+        b"br-guest: port 1(eth1) entered forwarding state\r\n",
+        b"br-lan: port 1(eth0) entered blocking state\r\n",
+    ]
+    ser = RecordingSerial(events, [*earlier_lines, ready_line])
+    boot_wait_for_brlan(ser, threading.Event())
+    assert ser.in_waiting == 0, "the step must not end at an earlier line"
+    assert events == [("sleep", 2)]

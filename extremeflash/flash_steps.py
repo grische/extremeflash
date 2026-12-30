@@ -297,23 +297,28 @@ def wait_for_ramboot(ser: SerialPort, cancel: Event):
 
 
 def boot_wait_for_brlan(ser: SerialPort, cancel: Event):
-    # The "eth0: Link is Up" comes up, then goes down again and then comes up again
-    # It seems that the second "up" happens after eth0 has entered promiscuous mode
-    # and after the bridge has been created
+    """Wait until the AP's br-lan bridge is ready to receive traffic.
 
-    while True:
-        if cancel.is_set():
-            raise OperationCancelled("cancel set before br-lan was ready")
-        line = readline_from_serial(ser)
+    The "eth0: Link is Up" comes up, then goes down again and then comes up again
+    after eth0 has entered promiscuous mode and the bridge has been created.
 
-        if "br-lan: link becomes ready" in line or (  # OpenWRT 22.10 and earlier
-            "br-lan: port" in line and "entered forwarding state" in line  # OpenWRT 24.10 and later
-        ):
-            logger.info("br-lan is ready.")
-            time.sleep(2)  # sometimes br-lan is ready but the default IP is still not reachable
-            break
-
-        time.sleep(0.1)
+    Timeout: 180 s — 2x the observed worst-case kernel-to-br-lan time on the slowest
+    supported model (AP3825).
+    """
+    read_until(
+        ser,
+        predicates={
+            # OpenWRT 22.10 and earlier:
+            "link_ready_22": lambda line: "br-lan: link becomes ready" in line,
+            # OpenWRT 24.10 and later:
+            "fwd_state_24": lambda line: "br-lan: port" in line and "entered forwarding state" in line,
+        },
+        cancel=cancel,
+        timeout=180,
+        waiting_for="the network bridge br-lan of the initramfs to become ready",
+    )
+    logger.info("br-lan is ready.")
+    time.sleep(2)  # sometimes br-lan is ready but the default IP is still not reachable
 
 
 def boot_set_ips(ser: SerialPort, new_ap_ip: IPInterface) -> None:
