@@ -29,6 +29,9 @@ pip install extremeflash
 can work with different versions. This is especially important if a downstream OpenWRT firmware (e.g. Gluon) with a different
 version should be installed on the router.
 
+**Note**: The tool runs a TFTP server on UDP port 69 of the local IP. Binding this port usually requires root or, on Linux,
+the capability `CAP_NET_BIND_SERVICE`. The tool stops with an error message if the port cannot be used.
+
 ### Run the tool
 
 1. Make sure that the serial cable is connected to the access point, but it is not powered on yet
