@@ -1,5 +1,6 @@
 """Unit tests for `write_to_serial`."""
 
+import logging
 import time
 
 from extremeflash.serial_console import write_to_serial
@@ -7,10 +8,12 @@ from extremeflash.serial_console import write_to_serial
 from .fakes import FakeSerial
 
 
-def test_writes_text_and_returns_response_line():
+def test_writes_text_and_returns_response_line(caplog):
+    caplog.set_level(logging.DEBUG)
     fake = FakeSerial(scripted_chunks=[b"setenv foo bar\r\n", b"next line\r\n"])
     assert write_to_serial(fake, b"setenv foo bar\n") == "setenv foo bar\r\n"
     assert fake.writes == [b"setenv foo bar\n"]
+    assert caplog.messages == ["setenv foo bar"]
 
 
 def test_reads_the_response_after_the_sleep(monkeypatch):

@@ -77,6 +77,14 @@ def test_bootup_interrupt_sends_interrupt_key(events):
     assert events == [("sleep", 0.01), ("sleep", 0.5), ("write", b"x")]
 
 
+def test_bootup_interrupt_logs_the_boot_output(events, caplog):
+    caplog.set_level(logging.DEBUG, logger="extremeflash.serial_console")
+    ser = RecordingSerial(events, [b"U-Boot 2009\r\nCPU: P1020\r\nHit 'd' for diagnostics"])
+    bootup_interrupt(ser, CancelAfterChecks())
+    lines = [message for name, _level, message in caplog.record_tuples if name == "extremeflash.serial_console"]
+    assert lines == ["U-Boot 2009", "CPU: P1020", "Hit 'd' for diagnostics"]
+
+
 def test_bootup_interrupt_keeps_data_with_non_ascii_bytes(events):
     """Line noise at power-on must not discard a prompt received in the same read."""
     ser = RecordingSerial(events, [b"\xea\x90 Hit 'd' for diagnostics"])
