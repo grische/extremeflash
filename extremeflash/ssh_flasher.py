@@ -11,13 +11,28 @@ interpreter exit.
 import logging
 import socket
 import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 
 import paramiko
 import scp
 
-from .exceptions import OperationCancelled
+from .exceptions import OperationCancelled, SshFlashError
 
 logger = logging.getLogger(__name__)
+
+
+@contextmanager
+def _ssh_stage(ap_ip: str, stage: str) -> Iterator[None]:
+    """Convert the expected errors of one stage into an SshFlashError naming the stage.
+
+    paramiko raises a plain EOFError if the AP closes the connection during the handshake.
+    """
+    try:
+        yield
+    except (OSError, EOFError, paramiko.SSHException, scp.SCPException) as exc:
+        reason = str(exc) or type(exc).__name__
+        raise SshFlashError(f"{stage} failed on {ap_ip}: {reason}") from exc
 
 
 def run_ssh_flash(
@@ -37,7 +52,9 @@ def run_ssh_flash(
 
     A normal return means that the sysupgrade command was run.
 
-    Raises OperationCancelled if `abort` was set at one of the checks.
+    Raises:
+      OperationCancelled: `abort` was set at one of the checks.
+      SshFlashError: connecting, uploading or running sysupgrade failed.
     """
     logger.info("SSH waiting for ready signal.")
     ready.wait()
@@ -45,14 +62,16 @@ def run_ssh_flash(
         raise OperationCancelled("abort set before the SSH connection")
     logger.info("SSH Starting")
 
-    sock = socket.create_connection((ap_ip, 22), timeout=connect_timeout)
+    with _ssh_stage(ap_ip, "SSH connection"):
+        sock = socket.create_connection((ap_ip, 22), timeout=connect_timeout)
 
     # `sock` is a context manager of its own because Transport.close() does not close
     # the socket if the transport was never started.
-    with sock, paramiko.Transport(sock) as transport:
-        transport.banner_timeout = banner_timeout
-        transport.connect()  # ignoring all security
-        transport.auth_none("root")  # password-less login
+    with sock, _ssh_stage(ap_ip, "SSH session"), paramiko.Transport(sock) as transport:
+        with _ssh_stage(ap_ip, "SSH login"):
+            transport.banner_timeout = banner_timeout
+            transport.connect()  # ignoring all security
+            transport.auth_none("root")  # password-less login
 
         if abort.is_set():
             raise OperationCancelled("abort set before the firmware upload")
@@ -60,13 +79,13 @@ def run_ssh_flash(
         firmware_target_path = "/tmp/firmware.bin"
 
         # Basic OpenWRT only supports SCP, not SFTP
-        with scp.SCPClient(transport) as scp_client:
+        with _ssh_stage(ap_ip, "Firmware upload"), scp.SCPClient(transport) as scp_client:
             scp_client.put(firmware_path, firmware_target_path)
 
         if abort.is_set():
             raise OperationCancelled("abort set before sysupgrade")
 
-        with transport.open_session() as chan:
+        with _ssh_stage(ap_ip, "Running sysupgrade"), transport.open_session() as chan:
             sysupgrade_command = "sysupgrade -n " + firmware_target_path
             if dryrun:
                 logger.info("dryrun: running sysupgrade with test and rebooting")

@@ -1,13 +1,16 @@
 """Unit tests for `run_ssh_flash`. The network, paramiko and scp are replaced by fakes."""
 
 import logging
+import socket
 import threading
 from unittest.mock import MagicMock, call
 
+import paramiko
 import pytest
+import scp
 
 from extremeflash import ssh_flasher
-from extremeflash.exceptions import OperationCancelled
+from extremeflash.exceptions import OperationCancelled, SshFlashError
 from extremeflash.ssh_flasher import run_ssh_flash
 
 AP_IP = "192.168.1.254"
@@ -149,3 +152,52 @@ def test_reports_that_the_upgrade_has_started(fakes, caplog, stderr, is_logged):
     fakes.channel.makefile_stderr.return_value.read.return_value = stderr
     _run()
     assert ("Flashing in progress..." in caplog.messages) is is_logged
+
+
+def test_connect_failure_becomes_ssh_flash_error(fakes):
+    refused = ConnectionRefusedError(111, "Connection refused")
+    fakes.create_connection.side_effect = refused
+    with pytest.raises(SshFlashError, match=f"SSH connection failed on {AP_IP}.*refused") as excinfo:
+        _run()
+    assert excinfo.value.__cause__ is refused
+
+
+def test_transport_setup_failure_closes_socket(fakes, monkeypatch):
+    sock, peer = socket.socketpair()
+    monkeypatch.setattr(ssh_flasher.socket, "create_connection", lambda *_args, **_kwargs: sock)
+    fakes.Transport.side_effect = paramiko.SSHException("no transport")
+    with peer, pytest.raises(SshFlashError, match="no transport"):
+        _run()
+    assert sock.fileno() == -1, "the socket must be closed"
+
+
+@pytest.mark.parametrize(
+    "error,reason",
+    [
+        (paramiko.SSHException("Error reading SSH protocol banner"), "protocol banner"),
+        (EOFError(), "EOFError"),
+    ],
+)
+def test_login_failure_becomes_ssh_flash_error(fakes, error, reason):
+    fakes.transport.connect.side_effect = error
+    with pytest.raises(SshFlashError, match=f"SSH login failed on {AP_IP}: .*{reason}"):
+        _run()
+
+
+def test_upload_failure_becomes_ssh_flash_error(fakes):
+    fakes.scp_client.put.side_effect = scp.SCPException("No space left on device")
+    with pytest.raises(SshFlashError, match=f"Firmware upload failed on {AP_IP}: No space left"):
+        _run()
+    fakes.transport.open_session.assert_not_called()
+
+
+def test_exec_failure_becomes_ssh_flash_error(fakes):
+    fakes.channel.exec_command.side_effect = paramiko.SSHException("Channel closed.")
+    with pytest.raises(SshFlashError, match=f"Running sysupgrade failed on {AP_IP}: Channel closed"):
+        _run()
+
+
+def test_unexpected_error_is_not_converted(fakes):
+    fakes.scp_client.put.side_effect = AttributeError("bug")
+    with pytest.raises(AttributeError):
+        _run()

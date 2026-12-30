@@ -13,8 +13,8 @@ import serial
 
 from extremeflash.exceptions import (
     ConfigError,
-    FlashError,
     OperationCancelled,
+    SshFlashError,
     UBootError,
 )
 from extremeflash.flash_session import FlashSession
@@ -199,12 +199,12 @@ def test_cancel_after_both_sides_have_finished_does_not_change_the_outcome(env, 
 
 
 def test_ssh_failure_stops_the_run(env, log):
-    failure = FlashError("connection refused")
+    failure = SshFlashError("connection refused")
 
     def ssh_flash(*_args, **_kwargs):
         raise failure
 
-    with pytest.raises(FlashError) as excinfo:
+    with pytest.raises(SshFlashError) as excinfo:
         env.session(ssh_flash=ssh_flash).run()
     assert excinfo.value is failure
     assert SUCCESS_MESSAGE not in log.text
@@ -390,13 +390,13 @@ def test_serial_failure_wins_over_later_ssh_failure(env, log):
     def ssh_flash(*args, **kwargs):
         with pytest.raises(OperationCancelled):
             ssh_flash_until_abort(*args, **kwargs)
-        raise FlashError("second")
+        raise SshFlashError("second")
 
     with pytest.raises(UBootError, match="first"):
         env.session(serial_factory=serial_factory, ssh_flash=ssh_flash).run()
     (record,) = [record for record in log.records if "after the first failure" in record.getMessage()]
     assert record.levelno == logging.DEBUG
-    assert isinstance(record.exc_info[1], FlashError)
+    assert isinstance(record.exc_info[1], SshFlashError)
 
 
 def test_ssh_failure_wins_over_later_serial_failure(env):
@@ -412,9 +412,9 @@ def test_ssh_failure_wins_over_later_serial_failure(env):
             raise UBootError("second")
 
     def ssh_flash(*_args, **_kwargs):
-        raise FlashError("first")
+        raise SshFlashError("first")
 
-    with pytest.raises(FlashError, match="first"):
+    with pytest.raises(SshFlashError, match="first"):
         env.session(serial_factory=serial_factory, ssh_flash=ssh_flash).run()
     assert serial_failed.is_set()
 

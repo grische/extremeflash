@@ -11,7 +11,7 @@ import pytest
 import serial
 
 from extremeflash import __main__ as cli
-from extremeflash.exceptions import ConfigError, FlashError
+from extremeflash.exceptions import ConfigError, SshFlashError
 
 ARGUMENTS = [
     *("--port", "/dev/fakeserial"),
@@ -121,7 +121,7 @@ def test_port_is_detected_if_not_given(session_class, monkeypatch):
 
 
 def test_flash_error_returns_1_and_logs_the_message(session_class, caplog):
-    session_class.return_value.run.side_effect = FlashError("SSH login failed")
+    session_class.return_value.run.side_effect = SshFlashError("SSH login failed")
     assert cli.main(ARGUMENTS) == 1
     assert error_messages(caplog) == ["SSH login failed"]
     assert "Traceback" not in caplog.text

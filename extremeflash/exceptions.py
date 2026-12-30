@@ -29,6 +29,10 @@ class UBootError(FlashError):
     """A U-Boot step failed, for example `saveenv` or booting the initramfs."""
 
 
+class SshFlashError(FlashError):
+    """Connecting to the access point, uploading the image or running sysupgrade failed."""
+
+
 class TftpServerError(FlashError):
     """The TFTP server could not be started."""
 
