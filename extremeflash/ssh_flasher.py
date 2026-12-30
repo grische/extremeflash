@@ -1,10 +1,11 @@
 """SSH-based sysupgrade upload + remote-exec.
 
-Cancellation: `run_ssh_flash` checks `abort` before it connects. A call that is already
-running is not interrupted, because neither `socket.create_connection` nor paramiko and
-scp offer a way to do that. The TCP connect ends after `connect_timeout` at the latest,
-but this is a timeout and not a reaction to `abort`. Run this function in a daemon thread,
-so that a hanging call does not block interpreter exit.
+Cancellation: `run_ssh_flash` checks `abort` before it connects, after the login and
+after the upload. A call that is already running is not interrupted, because neither
+`socket.create_connection` nor paramiko and scp offer a way to do that. The TCP connect
+ends after `connect_timeout` at the latest, but this is a timeout and not a reaction to
+`abort`. Run this function in a daemon thread, so that a hanging call does not block
+interpreter exit.
 """
 
 import logging
@@ -36,7 +37,7 @@ def run_ssh_flash(
 
     A normal return means that the sysupgrade command was run.
 
-    Raises OperationCancelled if `abort` was set before the connection.
+    Raises OperationCancelled if `abort` was set at one of the checks.
     """
     logger.info("SSH waiting for ready signal.")
     ready.wait()
@@ -53,11 +54,17 @@ def run_ssh_flash(
         transport.connect()  # ignoring all security
         transport.auth_none("root")  # password-less login
 
+        if abort.is_set():
+            raise OperationCancelled("abort set before the firmware upload")
+
         firmware_target_path = "/tmp/firmware.bin"
 
         # Basic OpenWRT only supports SCP, not SFTP
         with scp.SCPClient(transport) as scp_client:
             scp_client.put(firmware_path, firmware_target_path)
+
+        if abort.is_set():
+            raise OperationCancelled("abort set before sysupgrade")
 
         with transport.open_session() as chan:
             sysupgrade_command = "sysupgrade -n " + firmware_target_path

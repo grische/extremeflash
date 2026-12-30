@@ -98,6 +98,22 @@ def test_login_sets_the_banner_timeout_before_it_connects(fakes):
     assert fakes.transport.mock_calls[:2] == [call.connect(), call.auth_none("root")]
 
 
+def test_abort_during_login_does_not_upload(fakes):
+    abort = threading.Event()
+    fakes.transport.auth_none.side_effect = lambda _user: abort.set()
+    with pytest.raises(OperationCancelled):
+        _run(abort=abort)
+    fakes.scp_client.put.assert_not_called()
+
+
+def test_abort_during_upload_does_not_run_sysupgrade(fakes):
+    abort = threading.Event()
+    fakes.scp_client.put.side_effect = lambda *_args: abort.set()
+    with pytest.raises(OperationCancelled):
+        _run(abort=abort)
+    fakes.transport.open_session.assert_not_called()
+
+
 @pytest.mark.parametrize(
     "dryrun,expected_command",
     [
