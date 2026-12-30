@@ -20,6 +20,8 @@ import logging
 import re
 from dataclasses import dataclass
 
+from .exceptions import UnsupportedModelError
+
 logger = logging.getLogger(__name__)
 
 
@@ -107,14 +109,14 @@ SUPPORTED_MODELS: tuple[ApModel, ...] = (_AP3710, _AP3715, _AP3825, _AP3935)
 
 def get_model_from_printenv(printenv: str) -> ApModel:
     """Parse the `MODEL=...` line from a U-Boot `printenv` dump, returning the matching
-    ApModel. Raises RuntimeWarning on missing or unknown model.
+    ApModel. Raises UnsupportedModelError on missing or unknown model.
 
     Matching uses prefix comparison. Supported names are prefix-disjoint, so suffixes
     such as `i`, `i-FCC`, `i-IL`, `i-ROW` are all accepted.
     """
     model_match = re.search(r"MODEL=(.*)\r\n", printenv)
     if model_match is None:
-        raise RuntimeWarning("no MODEL name found in printenv")
+        raise UnsupportedModelError("no MODEL name found in printenv")
     full_model_name = model_match.group(1)
     logger.info("full model name is: %s", full_model_name)
 
@@ -123,4 +125,4 @@ def get_model_from_printenv(printenv: str) -> ApModel:
             logger.debug("model found: %s", model.name)
             return model
 
-    raise RuntimeWarning(f"Unexpected Model {full_model_name} found. Aborting to not harm device.")
+    raise UnsupportedModelError(f"Unexpected Model {full_model_name} found. Aborting to not harm device.")

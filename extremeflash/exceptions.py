@@ -13,8 +13,12 @@ class FlashError(Exception):
     """Base class for expected failures that are reported to the user."""
 
 
+class UnsupportedModelError(FlashError):
+    """The U-Boot environment names an unknown access point model or none at all."""
+
+
 class UBootError(FlashError):
-    """A U-Boot step failed, for example booting the initramfs."""
+    """A U-Boot step failed, for example `saveenv` or booting the initramfs."""
 
 
 class OperationCancelled(Exception):

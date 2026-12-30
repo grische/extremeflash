@@ -115,7 +115,7 @@ def bootup_login_verification(ser: SerialPort, cancel: Event):
                 logger.info("U-Boot login successful!")
                 break
 
-            raise RuntimeError("U-Boot login failed :((")
+            raise UBootError("U-Boot login failed :((")
 
         time.sleep(0.01)
 
@@ -131,7 +131,7 @@ def bootup_set_boot_openwrt(ser: SerialPort, dryrun: bool = False) -> ApModel:
         logger.debug("Found existing U-Boot boot_openwrt parameter. Verifying.")
         existing_boot_openwrt_params = re.search(r"boot_openwrt=(.*)\r\n", printenv_return)
         if not existing_boot_openwrt_params:
-            raise RuntimeError("Unable to parse detected boot_openwrt paramter")
+            raise UBootError("Unable to parse detected boot_openwrt paramter")
 
         if model.boot_openwrt_params.decode("ascii") != existing_boot_openwrt_params.group(1):
             # Some AP3825i had wrong and/or outdated boot_openwrt parameters in the past.
@@ -167,7 +167,7 @@ def bootup_set_boot_openwrt(ser: SerialPort, dryrun: bool = False) -> ApModel:
             save_env_success = True
             break
     if not save_env_success:
-        raise RuntimeError("saveenv did not successfully write to flash")
+        raise UBootError("saveenv did not successfully write to flash")
 
     return model
 
@@ -242,7 +242,7 @@ def wait_for_ramboot(ser: SerialPort, cancel: Event):
             cur_retries = cur_retries + 1
             if cur_retries > max_retries:
                 write_to_serial(ser, b"\x03")
-                raise RuntimeError(f"Maximum TFTP retries {max_retries} reached. Aborting")
+                raise UBootError(f"Maximum TFTP retries {max_retries} reached. Aborting")
 
         elif "Wrong Image Format for bootm command" in line:
             # https://github.com/u-boot/u-boot/blob/8c39999acb726ef083d3d5de12f20318ee0e5070/boot/bootm.c#L974
