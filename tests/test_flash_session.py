@@ -6,7 +6,7 @@ import signal
 import sys
 import threading
 import time
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, create_autospec
 
 import pytest
 import serial
@@ -360,6 +360,29 @@ def test_default_serial_port_has_a_read_timeout(env, monkeypatch):
     with pytest.raises(OperationCancelled):
         session.run()
     serial_class.assert_called_once_with(port="/dev/fakeserial", baudrate=115200, timeout=1)
+    env.assert_stopped()
+
+
+def test_default_tftp_server_and_ssh_flash(env, monkeypatch):
+    """The command line tool passes neither of them, so it depends on these defaults."""
+    # The fakes reject arguments that the real implementation does not accept.
+    tftp_server_class = create_autospec(flash_session.TftpServer, side_effect=env.tftp_server)
+    ssh_flash = create_autospec(flash_session.run_ssh_flash, side_effect=lambda *_args, **_kwargs: session.cancel_run())
+    monkeypatch.setattr(flash_session, "TftpServer", tftp_server_class)
+    monkeypatch.setattr(flash_session, "run_ssh_flash", ssh_flash)
+    session = env.session(tftp_server_factory=None, ssh_flash=None)
+    with pytest.raises(OperationCancelled):
+        session.run()
+    tftp_server_class.assert_called_once_with(env.initramfs, "192.168.1.70")
+    ssh_flash.assert_called_once_with(
+        str(env.sysupgrade),
+        "192.168.1.254",
+        ready=session.ssh_ready,
+        abort=session.ssh_abort,
+        dryrun=False,
+        connect_timeout=30.0,
+        banner_timeout=15.0,
+    )
     env.assert_stopped()
 
 
