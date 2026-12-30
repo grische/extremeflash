@@ -142,6 +142,22 @@ def test_bootup_set_boot_openwrt_sends_environment(events, model, dryrun):
     assert events == expected
 
 
+def test_cancel_during_setenv_prevents_saveenv(events):
+    """saveenv makes a persistent change, which must not happen after Ctrl-C."""
+    cancel = threading.Event()
+
+    class CancelDuringSetenvSerial(RecordingSerial):
+        def write(self, b):
+            if b.startswith(b"setenv bootcmd"):
+                cancel.set()
+            return super().write(b)
+
+    ser = CancelDuringSetenvSerial(events, responses={b"printenv\n": b"MODEL=AP3710i\r\nBoot (PRI)->"})
+    with pytest.raises(OperationCancelled):
+        bootup_set_boot_openwrt(ser, cancel)
+    assert ser.writes[-1] == b'setenv bootcmd "run boot_openwrt"\n'
+
+
 def _boot_via_tftp(ser, model, cancel=None):
     boot_via_tftp(
         ser,

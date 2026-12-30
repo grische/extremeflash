@@ -185,6 +185,9 @@ def bootup_set_boot_openwrt(ser: SerialPort, cancel: Event, dryrun: bool = False
         logger.info("dryrun: Skipping saveenv")
         return model
 
+    # saveenv makes a persistent change, so it must not run after the user has aborted.
+    if cancel.is_set():
+        raise OperationCancelled("cancel set before saveenv")
     ser.write(b"saveenv\n")
     # The limit covers both waits below: 4 s for most models, 12 s for the slower AP3715
     # SPI flash.
