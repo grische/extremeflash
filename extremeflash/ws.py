@@ -33,17 +33,15 @@ from .helpers import (
     bootup_interrupt,
     bootup_login,
     bootup_login_verification,
-    debug_serial,
     event_keep_serial_active,
     event_ssh_ready,
     is_kernel_booting,
     keep_logging_until_reboot,
     post_cleanup,
-    readline_from_serial,
-    write_to_serial,
 )
 from .ip_planning import setting_up_ips
 from .models import ApModel, get_model_from_printenv
+from .serial_console import debug_serial, readline_from_serial, write_to_serial
 from .ssh_flasher import start_ssh
 from .tftp_server import TftpServer
 

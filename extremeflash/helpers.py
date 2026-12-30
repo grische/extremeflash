@@ -22,6 +22,8 @@ from threading import Event
 
 import serial
 
+from .serial_console import debug_serial, readline_from_serial, write_to_serial
+
 DRYRUN = False
 #
 #  What this tool actually does
@@ -49,10 +51,6 @@ DRYRUN = False
 event_keep_serial_active = Event()
 event_abort_ssh = Event()
 event_ssh_ready = Event()
-
-
-def debug_serial(string: str):
-    logging.debug(string.rstrip())
 
 
 def bootup_interrupt(ser: serial.Serial):
@@ -185,30 +183,6 @@ def keep_logging_until_reboot(ser: serial.Serial):
                 break
 
         time.sleep(0.05)
-
-
-def write_to_serial(ser: serial.Serial, text: bytes, sleep: float = 0) -> str:
-    ser.write(text)
-    if sleep > 0:
-        time.sleep(sleep)
-
-    return_string = ser.readline().decode("ascii")
-    debug_serial(return_string)
-    return return_string
-
-
-def readline_from_serial(ser: serial.Serial) -> str:
-    bytestring = ser.readline()
-    try:
-        line = bytestring.decode("ascii")
-    except UnicodeDecodeError:
-        # We receive non-ascii/non-utf8 chars from the Linux kernel like 0xea or 0x90
-        # after "Serial: 8250/16550 driver, 16 ports, IRQ sharing enabled"
-        line = str(bytestring)
-        line.replace(r"\n", "\n")
-
-    debug_serial(line)
-    return line
 
 
 def post_cleanup(tftp_server, ssh_thread, serial_thread):
