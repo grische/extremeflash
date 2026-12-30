@@ -5,12 +5,12 @@ which `tests/_capture_golden.py` writes. The AP3715 sequence is written out here
 """
 
 import ipaddress
+import threading
 from pathlib import Path
 
 import pytest
 
 from extremeflash.flash_steps import boot_via_tftp
-from extremeflash.helpers import event_keep_serial_active
 from extremeflash.models import SUPPORTED_MODELS
 
 from .fakes import FakeSerial
@@ -18,14 +18,6 @@ from .fakes import FakeSerial
 FIXTURES_DIR = Path(__file__).parent / "fixtures"
 
 pytestmark = pytest.mark.usefixtures("virtual_time")
-
-
-@pytest.fixture(autouse=True)
-def serial_active():
-    """Without this event, the steps stop before they read anything."""
-    event_keep_serial_active.set()
-    yield
-    event_keep_serial_active.clear()
 
 
 def _drive_boot_via_tftp(model_name: str) -> bytes:
@@ -39,7 +31,8 @@ def _drive_boot_via_tftp(model_name: str) -> bytes:
     tftp_ip = ipaddress.ip_interface("192.168.1.70/24")
     new_ap_ip = ipaddress.ip_interface("192.168.1.254/24")
     model = next(m for m in SUPPORTED_MODELS if m.name == model_name)
-    boot_via_tftp(fake, tftp_ip, "openwrt-initramfs.bin", new_ap_ip, model)
+    cancel = threading.Event()  # never set; loop terminates on "Bytes transferred"
+    boot_via_tftp(fake, tftp_ip, "openwrt-initramfs.bin", new_ap_ip, model, cancel)
     return b"".join(fake.writes)
 
 

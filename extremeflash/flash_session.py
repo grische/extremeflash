@@ -18,7 +18,7 @@ from .flash_steps import (
     keep_logging_until_reboot,
     wait_for_ramboot,
 )
-from .helpers import event_keep_serial_active, event_ssh_ready, post_cleanup
+from .helpers import event_cancel_serial, event_ssh_ready, post_cleanup
 from .ip_planning import IPInterface, setting_up_ips
 from .serial_console import BAUDRATE
 from .ssh_flasher import start_ssh
@@ -36,18 +36,17 @@ def start_tftp_boot_via_serial(
 ):
     with serial.Serial(port=name, baudrate=BAUDRATE, timeout=30) as ser:
         logger.info(f"Starting to connect to serial port {ser.name}")
-        event_keep_serial_active.set()
 
-        bootup_interrupt(ser)
-        bootup_login(ser)
-        bootup_login_verification(ser)
+        bootup_interrupt(ser, event_cancel_serial)
+        bootup_login(ser, event_cancel_serial)
+        bootup_login_verification(ser, event_cancel_serial)
         model = bootup_set_boot_openwrt(ser, dryrun)
-        boot_via_tftp(ser, tftp_ip, tftp_file, new_ap_ip, model)
-        wait_for_ramboot(ser)
-        boot_wait_for_brlan(ser)
+        boot_via_tftp(ser, tftp_ip, tftp_file, new_ap_ip, model, event_cancel_serial)
+        wait_for_ramboot(ser, event_cancel_serial)
+        boot_wait_for_brlan(ser, event_cancel_serial)
         boot_set_ips(ser, new_ap_ip)
         event_ssh_ready.set()
-        keep_logging_until_reboot(ser)
+        keep_logging_until_reboot(ser, event_cancel_serial)
 
 
 def main(

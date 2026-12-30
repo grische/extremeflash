@@ -19,14 +19,17 @@
 `start_tftp_boot_via_serial` calls one function per step: interrupt U-Boot, log in, store
 the OpenWrt boot command, load the initramfs over TFTP, wait for OpenWrt, configure its IP
 address, and watch the console until the final reboot.
+
+Every step takes the open serial port. Steps that wait for the device also take a
+`cancel` event.
 """
 
 import logging
 import os
 import re
 import time
+from threading import Event
 
-from .helpers import event_keep_serial_active
 from .ip_planning import IPInterface
 from .models import ApModel, get_model_from_printenv
 from .serial_console import SerialPort, debug_serial, readline_from_serial, write_to_serial
@@ -34,10 +37,10 @@ from .serial_console import SerialPort, debug_serial, readline_from_serial, writ
 logger = logging.getLogger(__name__)
 
 
-def bootup_interrupt(ser: SerialPort):
+def bootup_interrupt(ser: SerialPort, cancel: Event):
     bootlog_buffer = ""
 
-    while event_keep_serial_active.is_set():
+    while not cancel.is_set():
         time.sleep(0.01)
         if ser.in_waiting == 0:
             continue
@@ -64,8 +67,8 @@ def bootup_interrupt(ser: SerialPort):
             break
 
 
-def bootup_login(ser: SerialPort):
-    while event_keep_serial_active.is_set():
+def bootup_login(ser: SerialPort, cancel: Event):
+    while not cancel.is_set():
         line = readline_from_serial(ser)
 
         if "[30s timeout]" in line:
@@ -82,7 +85,7 @@ def bootup_login(ser: SerialPort):
         time.sleep(0.01)
 
 
-def bootup_login_verification(ser: SerialPort):
+def bootup_login_verification(ser: SerialPort, cancel: Event):
     prompt_string = "Boot (PRI)->"
     prompt_string_backup = "Boot (BAK)->"
     # The assertion ensures that both prompt strings have the same length, which is crucial
@@ -91,7 +94,7 @@ def bootup_login_verification(ser: SerialPort):
     # might not receive enough bytes to ever continue.
     assert len(prompt_string_backup) == len(prompt_string)
     # Reading byte by byte because there is no linebreak after the prompt
-    while event_keep_serial_active.is_set():
+    while not cancel.is_set():
         # only read chars if there are enough bytes in wait from the buffer
         if ser.in_waiting > len(prompt_string):
             chars = ser.read(ser.in_waiting).decode("ascii")
@@ -164,6 +167,7 @@ def boot_via_tftp(
     tftp_file: str,
     new_ap_ip: IPInterface,
     model: ApModel,
+    cancel: Event,
 ):
     new_ap_ip_str = str(new_ap_ip.ip).encode("ascii")
     new_ap_netmask_str = str(new_ap_ip.netmask).encode("ascii")
@@ -180,7 +184,7 @@ def boot_via_tftp(
     )
 
     # wait until TFTP transfer is complete
-    while event_keep_serial_active.is_set():
+    while not cancel.is_set():
         line = readline_from_serial(ser)
 
         if "Bytes transferred" in line:
@@ -211,10 +215,10 @@ def is_kernel_booting(line: str) -> bool:
     return False
 
 
-def wait_for_ramboot(ser: SerialPort):
+def wait_for_ramboot(ser: SerialPort, cancel: Event):
     max_retries = 2
     cur_retries = 0
-    while event_keep_serial_active.is_set():
+    while not cancel.is_set():
         line = readline_from_serial(ser)
 
         if "Retry count exceeded" in line:  # TFTP boot failed
@@ -244,12 +248,12 @@ def wait_for_ramboot(ser: SerialPort):
         time.sleep(0.01)
 
 
-def boot_wait_for_brlan(ser: SerialPort):
+def boot_wait_for_brlan(ser: SerialPort, cancel: Event):
     # The "eth0: Link is Up" comes up, then goes down again and then comes up again
     # It seems that the second "up" happens after eth0 has entered promiscuous mode
     # and after the bridge has been created
 
-    while event_keep_serial_active.is_set():
+    while not cancel.is_set():
         line = readline_from_serial(ser)
 
         if "br-lan: link becomes ready" in line or (  # OpenWRT 22.10 and earlier
@@ -273,8 +277,8 @@ def boot_set_ips(ser: SerialPort, new_ap_ip: IPInterface) -> None:
     time.sleep(0.5)
 
 
-def keep_logging_until_reboot(ser: SerialPort):
-    while event_keep_serial_active.is_set():
+def keep_logging_until_reboot(ser: SerialPort, cancel: Event):
+    while not cancel.is_set():
         if ser.in_waiting > 5:
             line = readline_from_serial(ser)
             if "Upgrade completed" in line:

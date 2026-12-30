@@ -45,7 +45,7 @@ DRYRUN = False
 
 
 # TODO: these global events might need a better location
-event_keep_serial_active = Event()
+event_cancel_serial = Event()
 event_abort_ssh = Event()
 event_ssh_ready = Event()
 
@@ -57,4 +57,4 @@ def post_cleanup(ssh_thread, serial_thread):
         event_ssh_ready.set()
     if serial_thread and serial_thread.is_alive():
         logger.info("Stopping Serial thread")
-        event_keep_serial_active.clear()
+        event_cancel_serial.set()
