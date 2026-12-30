@@ -6,7 +6,7 @@ import logging
 
 import serial
 
-from .flash_session import main
+from .flash_session import FlashSession
 from .models import SUPPORTED_MODELS
 from .serial_console import BAUDRATE
 
@@ -118,7 +118,8 @@ def run():
     serial_port = args.port
     if not args.port:
         serial_port = find_serial_port()
-    main(serial_port, args.initramfs, args.image, args.local_ip, args.ap_ip, args.dryrun)
+    session = FlashSession(serial_port, args.initramfs, args.image, args.local_ip, args.ap_ip, dryrun=args.dryrun)
+    session.run()
 
 
 if __name__ == "__main__":

@@ -16,8 +16,8 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """The steps of the serial conversation with the access point, in execution order.
 
-`start_tftp_boot_via_serial` calls one function per step: interrupt U-Boot, log in, store
-the OpenWrt boot command, load the initramfs over TFTP, wait for OpenWrt, configure its IP
+`FlashSession` calls one function per step: interrupt U-Boot, log in, store the
+OpenWrt boot command, load the initramfs over TFTP, wait for OpenWrt, configure its IP
 address, and watch the console until the final reboot.
 
 Every step takes the open serial port. Steps that wait for the device also take a
