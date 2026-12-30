@@ -79,3 +79,17 @@ After modifying the code, run the tool by executing `poetry run python -m extrem
 ```commandline
 poetry run python -m extremeflash --help
 ```
+
+### Running tests and linters
+
+The CI runs the following checks on every pull request:
+
+```commandline
+poetry run pytest tests
+poetry run pylint extremeflash
+poetry run mypy extremeflash tests
+poetry run ruff check extremeflash tests
+poetry run ruff format --check extremeflash tests
+```
+
+The tests need neither an access point nor root permissions.
