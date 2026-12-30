@@ -250,35 +250,50 @@ def is_kernel_booting(line: str) -> bool:
 
 
 def wait_for_ramboot(ser: SerialPort, cancel: Event):
+    """Wait for the kernel to start booting from RAM after the TFTP load.
+
+    `boot_via_tftp` returns only after the transfer has finished, so this step covers
+    only `bootm` and the start of the kernel.
+
+    Timeout: 60 s. It starts again after each message that does not end the step.
+
+    A failed transfer never reaches this step, because `boot_via_tftp` raises
+    SerialTimeoutError for it. The third 'Retry count exceeded' message would abort the
+    boot here, but U-Boot only prints it during a transfer.
+    """
     max_retries = 2
     cur_retries = 0
     while True:
-        if cancel.is_set():
-            raise OperationCancelled("cancel set before the kernel started")
-        line = readline_from_serial(ser)
-
-        if "Retry count exceeded" in line:  # TFTP boot failed
+        key, line = read_until(
+            ser,
+            predicates={
+                "retry_exceeded": lambda line: "Retry count exceeded" in line,
+                "wrong_image_format": lambda line: "Wrong Image Format for bootm command" in line,
+                "no_kernel_image": lambda line: "ERROR: can't get kernel image!" in line,
+                "kernel_booting": is_kernel_booting,
+            },
+            cancel=cancel,
+            timeout=60,
+            waiting_for="the kernel of the initramfs to start",
+        )
+        if key == "retry_exceeded":
             # https://github.com/u-boot/u-boot/blob/8c39999acb726ef083d3d5de12f20318ee0e5070/net/tftp.c#L704
             logger.warning(f"Failed booting from TFTP (attempt #{cur_retries}): {line}")
             cur_retries = cur_retries + 1
             if cur_retries > max_retries:
                 write_to_serial(ser, b"\x03")
                 raise UBootError(f"Maximum TFTP retries {max_retries} reached. Aborting")
-
-        elif "Wrong Image Format for bootm command" in line:
+            continue
+        if key == "wrong_image_format":
             # https://github.com/u-boot/u-boot/blob/8c39999acb726ef083d3d5de12f20318ee0e5070/boot/bootm.c#L974
-            # do not trigger any other condition, simply retyry when wrong image format was found
             logger.error("TFTP boot found wrong image format")
-
-        elif "ERROR: can't get kernel image!" in line:
+            continue
+        if key == "no_kernel_image":
             # https://github.com/u-boot/u-boot/blob/8c39999acb726ef083d3d5de12f20318ee0e5070/boot/bootm.c#L123
             raise UBootError("Unable to boot initramfs file. Check you provided the correct file. Aborting.")
-
-        elif is_kernel_booting(line):
-            logger.info("Booting Linux kernel in RAM")
-            break
-
-        time.sleep(0.01)
+        # key == "kernel_booting"
+        logger.info("Booting Linux kernel in RAM")
+        return
 
 
 def boot_wait_for_brlan(ser: SerialPort, cancel: Event):

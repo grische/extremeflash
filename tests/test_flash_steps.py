@@ -6,20 +6,24 @@ order or duration fails a test.
 
 import ipaddress
 import itertools
+import logging
 import threading
 import time
 
 import pytest
 
-from extremeflash.exceptions import OperationCancelled, SerialTimeoutError
+from extremeflash.exceptions import OperationCancelled, SerialTimeoutError, UBootError
 from extremeflash.flash_steps import (
     boot_via_tftp,
     bootup_interrupt,
     bootup_login,
+    wait_for_ramboot,
 )
 from extremeflash.models import SUPPORTED_MODELS
 
 from .fakes import CancelAfterChecks, ChunkedSerial, FakeSerial
+
+RETRY_LINE = b"Retry count exceeded; starting again\r\n"
 
 
 class RecordingSerial(FakeSerial):
@@ -157,6 +161,36 @@ def test_boot_via_tftp_does_not_boot_before_the_transfer_has_finished(events, mo
         _boot_via_tftp(ser, model)
     assert ser.in_waiting == 0, "the output of the unfinished transfer must have been read"
     assert events == _writes_until_tftpboot(model)
+
+
+def test_wait_for_ramboot_interrupts_uboot_after_last_retry(events):
+    ser = RecordingSerial(events, [RETRY_LINE] * 3, responses={b"\x03": b"Abort\r\n"})
+    with pytest.raises(UBootError, match="Maximum TFTP retries"):
+        wait_for_ramboot(ser, threading.Event())
+    assert events == [("write", b"\x03")]
+    # write_to_serial reads one line after the interrupt. If the step gave up after the
+    # second message, that line would be the third message and "Abort" would remain.
+    assert ser.in_waiting == 0, "the step must only give up after the third message"
+
+
+def test_wait_for_ramboot_tolerates_two_retries(events, caplog):
+    ser = RecordingSerial(events, [RETRY_LINE, RETRY_LINE, b"## Booting kernel from FIT Image at 01000000 ...\r\n"])
+    wait_for_ramboot(ser, threading.Event())
+    assert ser.in_waiting == 0
+    assert events == []
+    warnings = [record.getMessage() for record in caplog.records if record.levelno == logging.WARNING]
+    assert len(warnings) == 2
+    assert all("Retry count exceeded" in warning for warning in warnings)
+
+
+def test_wait_for_ramboot_reports_an_unusable_image(events, caplog):
+    ser = RecordingSerial(events, [b"Wrong Image Format for bootm command\r\n", b"ERROR: can't get kernel image!\r\n"])
+    with pytest.raises(UBootError, match="Unable to boot initramfs file"):
+        wait_for_ramboot(ser, threading.Event())
+    message = "TFTP boot found wrong image format"
+    assert caplog.record_tuples == [("extremeflash.flash_steps", logging.ERROR, message)]
+    assert ser.in_waiting == 0
+    assert events == []
 
 
 class CancellingSerial(RecordingSerial):
