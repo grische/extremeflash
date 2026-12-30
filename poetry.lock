@@ -805,6 +805,32 @@ files = [
 cryptography = ">=37.0.0"
 
 [[package]]
+name = "types-pyserial"
+version = "3.5.0.20251001"
+description = "Typing stubs for pyserial"
+optional = false
+python-versions = ">=3.9"
+groups = ["dev"]
+markers = "python_version < \"3.11\""
+files = [
+    {file = "types_pyserial-3.5.0.20251001-py3-none-any.whl", hash = "sha256:334f9f1b5c122dcc3ce6a6142e46450cc80b684032d6ad333362077f191dea23"},
+    {file = "types_pyserial-3.5.0.20251001.tar.gz", hash = "sha256:627a1965c4b874f8b5851dc88c60896696dfd1af0491836c77a60a633dca0ad4"},
+]
+
+[[package]]
+name = "types-pyserial"
+version = "3.5.0.20261227"
+description = "Typing stubs for pyserial"
+optional = false
+python-versions = ">=3.10"
+groups = ["dev"]
+markers = "python_version >= \"3.11\""
+files = [
+    {file = "types_pyserial-3.5.0.20261227-py3-none-any.whl", hash = "sha256:d656797a76541fb2f728334b247d720a86da6aee3dc8de577633c390c231c141"},
+    {file = "types_pyserial-3.5.0.20261227.tar.gz", hash = "sha256:4dfcfac072a36b61dc33a499cde2f7657591bf534c13b16d3f1d1db75bd4065f"},
+]
+
+[[package]]
 name = "typing-extensions"
 version = "4.13.2"
 description = "Backported and Experimental Type Hints for Python 3.8+"
@@ -820,4 +846,4 @@ markers = {main = "python_version < \"3.11\""}
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.9.2,<4"
-content-hash = "360fe67d3a05cb64692d30778e668abbf3c82cb55cf84ca7cdebadc2976d5860"
+content-hash = "6d6d1ad49335a133b7851ff9fbdfefcb7162827c1e039065c38f6e69e36e08ee"
