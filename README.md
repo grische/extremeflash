@@ -69,12 +69,13 @@ the capability `CAP_NET_BIND_SERVICE`. The tool stops with an error message if t
 
 ### Install dependencies
 
-If the dependencies are not already installed, run `poetry install` followed by a `poetry shell` to get an environment with all necessary dependencies.
+Run `poetry install` to create an environment with all necessary dependencies. Prefix a command with `poetry run` to run it
+in this environment.
 
 ### Running modified code
 
-After modifying the code, run the tool by executing `python -m extremeflash` inside the repository's folder. For example:
+After modifying the code, run the tool by executing `poetry run python -m extremeflash` inside the repository's folder. For example:
 
 ```commandline
-python3 -m extremeflash --help
+poetry run python -m extremeflash --help
 ```
