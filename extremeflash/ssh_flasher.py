@@ -1,19 +1,30 @@
 """Upload the sysupgrade image over SSH and run sysupgrade."""
 
 import logging
+import threading
 
 import paramiko
 import scp
 
-from .helpers import event_abort_ssh, event_ssh_ready
-
 logger = logging.getLogger(__name__)
 
 
-def start_ssh(sysupgrade_firmware_path: str, ap_ip: str = "192.168.1.1", dryrun: bool = False):
+def run_ssh_flash(
+    firmware_path: str,
+    ap_ip: str,
+    *,
+    ready: threading.Event,
+    abort: threading.Event,
+    dryrun: bool,
+) -> None:
+    """Wait for `ready`, then upload the sysupgrade image via SCP and run it.
+
+    To cancel a waiting call, set `abort` before `ready`, because `abort` is checked as
+    soon as `ready` is set.
+    """
     logger.info("SSH waiting for ready signal.")
-    event_ssh_ready.wait()
-    if event_abort_ssh.is_set():
+    ready.wait()
+    if abort.is_set():
         return
     logger.info("SSH Starting")
     with paramiko.Transport(ap_ip) as transport:
@@ -24,7 +35,7 @@ def start_ssh(sysupgrade_firmware_path: str, ap_ip: str = "192.168.1.1", dryrun:
 
         # Basic OpenWRT only supports SCP, not SFTP
         with scp.SCPClient(transport) as scp_client:
-            scp_client.put(sysupgrade_firmware_path, firmware_target_path)
+            scp_client.put(firmware_path, firmware_target_path)
 
         with transport.open_session() as chan:
             sysupgrade_command = "sysupgrade -n " + firmware_target_path

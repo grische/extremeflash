@@ -18,10 +18,10 @@ from .flash_steps import (
     keep_logging_until_reboot,
     wait_for_ramboot,
 )
-from .helpers import event_cancel_serial, event_ssh_ready, post_cleanup
+from .helpers import event_abort_ssh, event_cancel_serial, event_ssh_ready, post_cleanup
 from .ip_planning import IPInterface, setting_up_ips
 from .serial_console import BAUDRATE
-from .ssh_flasher import start_ssh
+from .ssh_flasher import run_ssh_flash
 from .tftp_server import TftpServer
 
 logger = logging.getLogger(__name__)
@@ -71,7 +71,11 @@ def main(
                 args=[serial_port, local_ip_interface, initramfs_path.name, ap_ip_interface, dryrun],
                 daemon=True,
             )
-            ssh_thread = Thread(target=start_ssh, args=[sysupgrade_path, str(ap_ip_interface.ip), dryrun])
+            ssh_thread = Thread(
+                target=run_ssh_flash,
+                args=[str(sysupgrade_path), str(ap_ip_interface.ip)],
+                kwargs={"ready": event_ssh_ready, "abort": event_abort_ssh, "dryrun": dryrun},
+            )
             logger.debug("Starting serial thread")
             serial_thread.start()
             logger.debug("Starting ssh thread")
