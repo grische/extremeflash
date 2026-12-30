@@ -1,5 +1,6 @@
 """TFTP server that offers a single file for the duration of one flash."""
 
+import errno
 import logging
 import os
 import tempfile
@@ -20,6 +21,11 @@ def _bind_error_hint(error: Optional[Exception]) -> str:
     """Return a likely cause of `error` to append to its message, or an empty string."""
     if isinstance(error, PermissionError):
         return ". Binding a port below 1024 usually requires root or CAP_NET_BIND_SERVICE"
+    if isinstance(error, OSError) and error.errno == errno.EADDRNOTAVAIL:
+        return (
+            ". No local network interface has this address. Some network managers also remove a static "
+            "address while the link is down, for example because the access point has no power yet"
+        )
     return ""
 
 

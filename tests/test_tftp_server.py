@@ -209,6 +209,17 @@ def test_missing_permission_names_the_required_capability(initramfs, monkeypatch
         TftpServer(initramfs, listenip="192.0.2.1").start()
 
 
+def test_address_that_is_not_local_names_the_likely_cause(initramfs, monkeypatch):
+    def listen(self, ip, port):
+        raise OSError(errno.EADDRNOTAVAIL, "Cannot assign requested address")
+
+    monkeypatch.setattr(tftpy.TftpServer, "listen", listen)
+    with pytest.raises(
+        TftpServerError, match="192.0.2.1:69: .*Cannot assign.*No local network interface.*link is down"
+    ):
+        TftpServer(initramfs, listenip="192.0.2.1").start()
+
+
 def test_startup_timeout_raises(initramfs, monkeypatch):
     def listen(self, ip, port):
         # Without the time limit of start(), the end of this thread ends the test.
