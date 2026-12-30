@@ -62,6 +62,11 @@ module = [
 ]
 ignore_missing_imports = true
 
+[tool.pytest.ini_options]
+# If a test hangs, print the traceback of every thread after this number of seconds. The test
+# itself continues to run.
+faulthandler_timeout = 60
+
 [tool.ruff]
 line-length = 120
 
