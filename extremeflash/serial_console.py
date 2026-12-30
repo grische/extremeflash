@@ -47,7 +47,7 @@ def write_to_serial(ser: SerialPort, text: bytes, sleep: float = 0) -> str:
     if sleep > 0:
         time.sleep(sleep)
 
-    return_string = ser.readline().decode("ascii")
+    return_string = decode_serial(ser.readline())
     debug_serial(return_string)
     return return_string
 
