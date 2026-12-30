@@ -3,6 +3,7 @@
 import logging
 import socket
 import threading
+import time
 from unittest.mock import MagicMock, call
 
 import paramiko
@@ -126,7 +127,7 @@ def test_abort_during_upload_does_not_run_sysupgrade(fakes):
 )
 def test_uploads_image_and_runs_sysupgrade(fakes, dryrun, expected_command):
     _run(dryrun=dryrun)
-    fakes.create_connection.assert_called_once_with((AP_IP, 22), timeout=30.0)
+    fakes.create_connection.assert_called_once_with((AP_IP, 22), timeout=5.0)
     fakes.scp_client.put.assert_called_once_with("/tmp/sysupgrade.bin", "/tmp/firmware.bin")
     fakes.channel.exec_command.assert_called_once_with(expected_command)
 
@@ -169,12 +170,72 @@ def test_output_of_sysupgrade_that_is_not_utf_8_is_escaped(fakes, caplog, stdout
     assert "Flashing in progress..." in caplog.messages
 
 
-def test_connect_failure_becomes_ssh_flash_error(fakes):
-    refused = ConnectionRefusedError(111, "Connection refused")
-    fakes.create_connection.side_effect = refused
+class VirtualAbort(threading.Event):
+    """An `abort` event that waits in virtual time and is set after `limit` seconds of waiting.
+
+    `wait()` raises AssertionError after MAX_WAITS calls. A loop that misses its end then fails
+    its test instead of hanging.
+    """
+
+    MAX_WAITS = 100
+
+    def __init__(self, limit=float("inf")):
+        super().__init__()
+        self._remaining = limit
+        self._waits = 0
+
+    def wait(self, timeout=None):
+        assert timeout is not None, "nobody may ever set abort"
+        self._waits += 1
+        assert self._waits <= self.MAX_WAITS, "the code under test does not stop connecting"
+        if self.is_set():
+            return True
+        time.sleep(min(timeout, self._remaining))
+        self._remaining -= timeout
+        if self._remaining <= 0:
+            self.set()
+        return self.is_set()
+
+
+UNREACHABLE = OSError(113, "No route to host")
+
+
+def test_connects_again_after_a_short_loss_of_the_link(fakes, virtual_time):
+    """The AP is not reachable for a few seconds if its link goes down while it boots."""
+    connection = fakes.create_connection.return_value
+    fakes.create_connection.side_effect = [UNREACHABLE, TimeoutError("timed out"), connection]
+    _run(abort=VirtualAbort())
+    assert fakes.create_connection.call_args_list == [call((AP_IP, 22), timeout=5.0)] * 3
+    assert time.monotonic() == 2, "there must be a pause of 1 s after each failed attempt"
+    fakes.Transport.assert_called_once_with(connection)
+    fakes.scp_client.put.assert_called_once()
+
+
+@pytest.mark.parametrize("attempt_duration,expected_attempts", [(0, 30), (5, 5)], ids=["unreachable", "no answer"])
+def test_connect_failure_becomes_ssh_flash_error(fakes, virtual_time, attempt_duration, expected_attempts):
+    """The attempts end after 30 s, whether they fail at once or only after their own time limit."""
+    errors = []
+
+    def create_connection(_address, timeout):
+        assert timeout == 5.0
+        time.sleep(attempt_duration)
+        errors.append(ConnectionRefusedError(111, f"Connection refused #{len(errors) + 1}"))
+        raise errors[-1]
+
+    fakes.create_connection.side_effect = create_connection
     with pytest.raises(SshFlashError, match=f"SSH connection failed on {AP_IP}.*refused") as excinfo:
-        _run()
-    assert excinfo.value.__cause__ is refused
+        _run(abort=VirtualAbort())
+    assert excinfo.value.__cause__ is errors[-1]
+    assert len(errors) == expected_attempts
+    assert time.monotonic() == 30
+
+
+def test_abort_between_two_attempts_to_connect(fakes, virtual_time):
+    fakes.create_connection.side_effect = UNREACHABLE
+    with pytest.raises(OperationCancelled):
+        _run(abort=VirtualAbort(limit=2.5))
+    assert fakes.create_connection.call_count == 3
+    assert time.monotonic() == 2.5, "abort must end the pause"
 
 
 def test_transport_setup_failure_closes_socket(fakes, monkeypatch):
@@ -197,12 +258,15 @@ def test_login_failure_becomes_ssh_flash_error(fakes, error, reason):
     fakes.transport.connect.side_effect = error
     with pytest.raises(SshFlashError, match=f"SSH login failed on {AP_IP}: .*{reason}"):
         _run()
+    fakes.create_connection.assert_called_once()
 
 
 def test_upload_failure_becomes_ssh_flash_error(fakes):
     fakes.scp_client.put.side_effect = scp.SCPException("No space left on device")
     with pytest.raises(SshFlashError, match=f"Firmware upload failed on {AP_IP}: No space left"):
         _run()
+    fakes.create_connection.assert_called_once()
+    fakes.scp_client.put.assert_called_once()
     fakes.transport.open_session.assert_not_called()
 
 

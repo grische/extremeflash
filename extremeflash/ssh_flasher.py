@@ -1,16 +1,17 @@
 """SSH-based sysupgrade upload + remote-exec.
 
-Cancellation: `run_ssh_flash` checks `abort` before it connects, after the login and
-after the upload. A call that is already running is not interrupted, because neither
-`socket.create_connection` nor paramiko and scp offer a way to do that. The TCP connect
-ends after `connect_timeout` at the latest, but this is a timeout and not a reaction to
-`abort`. Run this function in a daemon thread, so that a hanging call does not block
-interpreter exit.
+Cancellation: `run_ssh_flash` checks `abort` before it connects, between two attempts to
+connect, after the login and after the upload. A call that is already running is not
+interrupted, because neither `socket.create_connection` nor paramiko and scp offer a way to
+do that. An attempt to connect ends after CONNECT_ATTEMPT_TIMEOUT at the latest, but this is
+a timeout and not a reaction to `abort`. Run this function in a daemon thread, so that a
+hanging call does not block interpreter exit.
 """
 
 import logging
 import socket
 import threading
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 
@@ -20,6 +21,11 @@ import scp
 from .exceptions import OperationCancelled, SshFlashError
 
 logger = logging.getLogger(__name__)
+
+# Time limit of one attempt to connect, in seconds.
+CONNECT_ATTEMPT_TIMEOUT = 5.0
+# Pause between two attempts to connect, in seconds.
+CONNECT_RETRY_DELAY = 1.0
 
 
 @contextmanager
@@ -33,6 +39,31 @@ def _ssh_stage(ap_ip: str, stage: str) -> Iterator[None]:
     except (OSError, EOFError, paramiko.SSHException, scp.SCPException) as exc:
         reason = str(exc) or type(exc).__name__
         raise SshFlashError(f"{stage} failed on {ap_ip}: {reason}") from exc
+
+
+def _connect(ap_ip: str, abort: threading.Event, timeout: float) -> socket.socket:
+    """Connect to the SSH port of the AP. Try again for `timeout` seconds if that fails.
+
+    The link of the AP can go down for a few seconds after OpenWrt has started. The operating
+    system can report this at once as an unreachable host.
+
+    An attempt that starts just before `timeout` elapses can end up to
+    CONNECT_ATTEMPT_TIMEOUT later.
+
+    Raises:
+      OperationCancelled: `abort` was set after a failed attempt.
+      OSError: the last attempt failed.
+    """
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            return socket.create_connection((ap_ip, 22), timeout=min(CONNECT_ATTEMPT_TIMEOUT, timeout))
+        except OSError as exc:
+            logger.info(f"SSH port of {ap_ip} is not reachable: {exc}")
+            if abort.wait(CONNECT_RETRY_DELAY):
+                raise OperationCancelled("abort set while connecting to the SSH port") from exc
+            if time.monotonic() >= deadline:
+                raise
 
 
 def run_ssh_flash(
@@ -50,6 +81,9 @@ def run_ssh_flash(
     To cancel a waiting call, set `abort` before `ready`, because `abort` is checked as
     soon as `ready` is set.
 
+    `connect_timeout` limits how long failed attempts to connect are repeated. Later steps
+    are not repeated.
+
     A normal return means that the sysupgrade command was run.
 
     Raises:
@@ -63,7 +97,7 @@ def run_ssh_flash(
     logger.info("SSH Starting")
 
     with _ssh_stage(ap_ip, "SSH connection"):
-        sock = socket.create_connection((ap_ip, 22), timeout=connect_timeout)
+        sock = _connect(ap_ip, abort, connect_timeout)
 
     # `sock` is a context manager of its own because Transport.close() does not close
     # the socket if the transport was never started.
