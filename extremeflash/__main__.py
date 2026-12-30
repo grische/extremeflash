@@ -8,13 +8,14 @@ import serial
 
 from .flash_session import main
 from .models import SUPPORTED_MODELS
+from .serial_console import BAUDRATE
 
 logger = logging.getLogger(__name__)
 
 
 def test_serial_port(potential_serial_port):
     # Use `with` so the probe-open closes its file descriptor immediately.
-    with serial.Serial(port=potential_serial_port, baudrate=115200, timeout=5):
+    with serial.Serial(port=potential_serial_port, baudrate=BAUDRATE, timeout=5):
         pass
     return potential_serial_port
 

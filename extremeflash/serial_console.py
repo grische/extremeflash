@@ -6,6 +6,8 @@ from typing import Optional, Protocol
 
 logger = logging.getLogger(__name__)
 
+BAUDRATE = 115200
+
 
 class SerialPort(Protocol):
     """The part of `serial.Serial` that this package uses."""

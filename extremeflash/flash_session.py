@@ -20,6 +20,7 @@ from .flash_steps import (
 )
 from .helpers import event_keep_serial_active, event_ssh_ready, post_cleanup
 from .ip_planning import IPInterface, setting_up_ips
+from .serial_console import BAUDRATE
 from .ssh_flasher import start_ssh
 from .tftp_server import TftpServer
 
@@ -33,7 +34,7 @@ def start_tftp_boot_via_serial(
     new_ap_ip: IPInterface,
     dryrun: bool = False,
 ):
-    with serial.Serial(port=name, baudrate=115200, timeout=30) as ser:
+    with serial.Serial(port=name, baudrate=BAUDRATE, timeout=30) as ser:
         logger.info(f"Starting to connect to serial port {ser.name}")
         event_keep_serial_active.set()
 
