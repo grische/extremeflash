@@ -1,25 +1,28 @@
-"""Read from and write to the serial console of the access point.
+"""Serial console transport primitives.
 
-`read_until` reads line by line and returns the first line that matches one of several
-named predicates.
+  - `read_until` reads line by line and returns the first line that matches one of
+    several named predicates.
+  - `read_until_prompt` reads raw bytes until a prompt appears. The U-Boot prompt has
+    no trailing newline, so `readline()` would only return it after the port timeout.
 
-Cancellation: `read_until` checks `cancel` before every blocking read. If it is set during
-a read, it raises the exception after this read has returned.
+Cancellation: `read_until` and `read_until_prompt` check `cancel` before every blocking
+read. If it is set during a read, they raise the exception after this read has returned.
 
 Blocking reads: `readline()` returns at a newline or after the device has sent nothing for
 one port timeout. Output that keeps arriving without a newline, for example a row of "#"
 during `tftpboot`, extends the read until one of the two happens. This delays the reaction
-to `cancel` and to the `timeout` argument.
+to `cancel` and to the `timeout` argument of `read_until`. `read_until_prompt` only reads
+bytes that have already arrived, so it is not affected.
 
 Port timeouts: an empty read only means that no data arrived within the port timeout.
-`read_until` continues until a match, until `cancel` is set, or until its own `timeout`
-argument elapses.
+The read functions continue until a match, until `cancel` is set, or until their own
+`timeout` argument elapses.
 """
 
 import logging
 import threading
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from typing import Optional, Protocol
 
 from .exceptions import OperationCancelled, SerialTimeoutError
@@ -109,6 +112,59 @@ def read_until(
         for key, predicate in predicates.items():
             if predicate(line):
                 return key, line
+
+
+def read_until_prompt(
+    ser: SerialPort,
+    prompts: Sequence[str],
+    cancel: threading.Event,
+    timeout: Optional[float] = None,
+    *,
+    waiting_for: str,
+) -> tuple[str, str]:
+    """Read raw bytes from `ser`, accumulating the decoded text in a buffer
+    until any prompt string appears in the buffer, cancel fires, or `timeout` elapses.
+
+    Returns (matched_prompt, accumulated_buffer). The buffer includes everything
+    read up to and including the chunk that contained the prompt.
+
+    The buffer accumulates across reads, so output that arrives before the prompt
+    does not prevent the match.
+
+    `waiting_for` is a noun phrase that completes "while waiting for ..." in the message
+    of the SerialTimeoutError.
+
+    Raises:
+      OperationCancelled: `cancel` was set before any prompt matched.
+      SerialTimeoutError: `timeout` elapsed before any prompt matched.
+    """
+    deadline = None if timeout is None else time.monotonic() + timeout
+    buffer = ""
+    while True:
+        if cancel.is_set():
+            raise OperationCancelled("cancel set before any prompt matched")
+        if deadline is not None and time.monotonic() >= deadline:
+            raise _timeout_error(timeout, waiting_for)
+
+        # Use `in_waiting` to avoid the line-oriented blocking of readline()
+        # — prompts have no trailing newline, so readline would only return at
+        # the port-timeout deadline. Drain whatever's available; if nothing,
+        # sleep briefly and re-check cancel/deadline.
+        n = ser.in_waiting
+        if n == 0:
+            time.sleep(0.05)
+            continue
+
+        chunk = ser.read(n)
+        if not chunk:
+            time.sleep(0.05)
+            continue
+        decoded = decode_serial(chunk)
+        log_serial(decoded)
+        buffer += decoded
+        for prompt in prompts:
+            if prompt in buffer:
+                return prompt, buffer
 
 
 def write_to_serial(ser: SerialPort, text: bytes, sleep: float = 0) -> str:

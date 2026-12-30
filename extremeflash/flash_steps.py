@@ -57,7 +57,9 @@ BRLAN_SETTLE_SECONDS = 5
 def bootup_interrupt(ser: SerialPort, cancel: Event):
     """Watch for the U-Boot diag prompt and send `x` to enter the boot prompt.
 
-    The prompt has no trailing newline, so it cannot be read as a line.
+    The prompt has no trailing newline, so `read_until` does not fit.
+    `read_until_prompt` does not fit either, because this function logs the boot
+    output line by line while it waits.
     """
     bootlog_buffer = ""
 
