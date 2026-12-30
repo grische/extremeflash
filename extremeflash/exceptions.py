@@ -14,7 +14,7 @@ class FlashError(Exception):
 
 
 class ConfigError(FlashError, ValueError):
-    """The user input is invalid, for example the IP plan."""
+    """The user input is invalid, for example the IP plan or an image path."""
 
 
 class UnsupportedModelError(FlashError):

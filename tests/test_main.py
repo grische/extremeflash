@@ -110,6 +110,13 @@ def test_flash_error_returns_1_and_logs_the_message(session_class, caplog):
     assert "Traceback" not in caplog.text
 
 
+def test_missing_image_returns_1_and_logs_the_path(tmp_path, monkeypatch, caplog):
+    monkeypatch.chdir(tmp_path)
+    assert cli.main(ARGUMENTS) == 1
+    assert error_messages(caplog) == ["The initramfs image initramfs.bin does not exist or is not a file."]
+    assert "Traceback" not in caplog.text
+
+
 def test_keyboard_interrupt_returns_130(session_class, caplog):
     session_class.return_value.run.side_effect = KeyboardInterrupt
     assert cli.main(ARGUMENTS) == 130

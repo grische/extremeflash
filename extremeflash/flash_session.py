@@ -28,7 +28,7 @@ from typing import Optional, Protocol, Union
 
 import serial
 
-from .exceptions import FlashError, OperationCancelled
+from .exceptions import ConfigError, FlashError, OperationCancelled
 from .flash_steps import (
     boot_set_ips,
     boot_via_tftp,
@@ -93,10 +93,18 @@ class FlashSession:
 
         `serial_factory`, `tftp_server_factory` and `ssh_flash` replace the connections
         to the outside world, for example in tests. None selects the real implementation.
+
+        Raises ConfigError if an image file is missing or the IP addresses are invalid.
         """
         self.serial_port = serial_port
         self.initramfs_path = pathlib.Path(initramfs_path)
         self.sysupgrade_path = pathlib.Path(sysupgrade_path)
+        # The sysupgrade image is only read after the AP has booted the initramfs, which is
+        # too late to notice a wrong path.
+        for description, path in (("initramfs", self.initramfs_path), ("sysupgrade", self.sysupgrade_path)):
+            if not os.path.isfile(path):
+                raise ConfigError(f"The {description} image {path} does not exist or is not a file.")
+
         self.dryrun = dryrun
 
         self._serial_factory: SerialFactory = _open_serial_port if serial_factory is None else serial_factory

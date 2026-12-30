@@ -10,6 +10,7 @@ import time
 import pytest
 
 from extremeflash.exceptions import (
+    ConfigError,
     FlashError,
     OperationCancelled,
     UBootError,
@@ -117,6 +118,22 @@ def interrupt_main_thread():
 
 
 needs_pthread_kill = pytest.mark.skipif(sys.platform == "win32", reason="Windows has no signal.pthread_kill")
+
+
+# Constructor
+
+
+@pytest.mark.parametrize("missing", ["initramfs", "sysupgrade"])
+def test_missing_image_raises_config_error(env, missing):
+    getattr(env, missing).unlink()
+    with pytest.raises(ConfigError, match=f"{missing} image .*{missing}.bin does not exist"):
+        env.session()
+
+
+def test_directory_as_image_raises_config_error(env, tmp_path):
+    env.sysupgrade = tmp_path
+    with pytest.raises(ConfigError, match="not a file"):
+        env.session()
 
 
 def test_accepts_paths_as_strings(env):
