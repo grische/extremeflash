@@ -1,8 +1,8 @@
-"""FlashSession: one flash run with its threads and their cancellation.
+"""FlashSession: one flash run with its threads, cancellation and failure handling.
 
 `run()` starts the TFTP server, a thread for the serial conversation and a thread for
-the SSH upload. The TFTP server is a context manager, so it is stopped however the run
-ends.
+the SSH upload. It returns if the flash succeeded and raises the first failure
+otherwise. The TFTP server is a context manager, so it is stopped however the run ends.
 
 Cancellation:
   - `cancel` stops the serial thread at its next check.
@@ -10,6 +10,12 @@ Cancellation:
     until it is set.
   - `ssh_abort` tells the SSH thread to stop. It must be set before `ssh_ready`,
     because the SSH thread checks it as soon as `ssh_ready` is set.
+
+Failures: a thread that fails records its exception and tells the other thread to stop.
+Only the first exception is kept, because a later one can be a consequence of it. The
+thread logs a warning at once, because the other thread can be inside a call that takes
+minutes and cannot be interrupted. `run()` raises the exception in the main thread after
+both threads have ended and the TFTP server has stopped. The threads never raise.
 """
 
 import logging
@@ -22,6 +28,7 @@ from typing import Optional, Protocol, Union
 
 import serial
 
+from .exceptions import FlashError
 from .flash_steps import (
     boot_set_ips,
     boot_via_tftp,
@@ -67,7 +74,7 @@ def _open_serial_port(port: str) -> AbstractContextManager[SerialPort]:
 
 
 class FlashSession:
-    """One flash run. All cancel state and lifecycle live here."""
+    """One flash run. All cancel state, failure state, and lifecycle live here."""
 
     def __init__(
         self,
@@ -105,6 +112,9 @@ class FlashSession:
         self.ssh_ready = threading.Event()
         self.ssh_abort = threading.Event()
 
+        self._failure: Optional[BaseException] = None
+        self._failure_lock = threading.Lock()
+
     def cancel_ssh(self) -> None:
         """Tell the SSH thread to stop, and wake it if it still waits for `ssh_ready`."""
         # The order matters: the SSH thread checks ssh_abort as soon as ssh_ready is set.
@@ -112,9 +122,38 @@ class FlashSession:
         self.ssh_ready.set()
 
     def cancel_run(self) -> None:
-        """Tell both threads to stop. Does not wait for them."""
+        """Tell both threads to stop.
+
+        The TFTP server keeps running until `run()` leaves its context, because the
+        serial thread may need a moment to react.
+        """
         self.cancel.set()
         self.cancel_ssh()
+
+    def _record_failure(self, exc: BaseException) -> None:
+        """Keep `exc` as the failure of this run unless there already is one.
+
+        Called in the thread that failed, whose name identifies the side in the log.
+        """
+        side = threading.current_thread().name
+        with self._failure_lock:
+            is_first = self._failure is None
+            if is_first:
+                self._failure = exc
+        if is_first:
+            # The message of a bug, for example a KeyError, is often useless without its type.
+            reason = str(exc) if isinstance(exc, FlashError) else repr(exc)
+            logger.warning(f"Stopping the other side, because the {side} side failed: {reason}")
+        else:
+            logger.debug(f"The {side} side failed after the first failure", exc_info=exc)
+
+    def _run_thread(self, work: Callable[[], None], stop_other_thread: Callable[[], None]) -> None:
+        """Run `work` as the body of a thread. Record its failure instead of raising it."""
+        try:
+            work()
+        except BaseException as exc:  # pylint: disable=broad-exception-caught
+            self._record_failure(exc)
+            stop_other_thread()
 
     def _run_ssh(self) -> None:
         self._ssh_flash(
@@ -145,9 +184,14 @@ class FlashSession:
             keep_logging_until_reboot(ser, self.cancel)
 
     def run(self) -> None:
-        """Execute the flash. Blocks until it is complete."""
-        serial_thread = threading.Thread(target=self._run_serial, name="serial", daemon=True)
-        ssh_thread = threading.Thread(target=self._run_ssh, name="ssh")
+        """Execute the flash. Blocks until it is complete. Raises the first failure of either thread."""
+        # Daemon threads do not block the interpreter exit if a call in them hangs.
+        serial_thread = threading.Thread(
+            target=self._run_thread, args=(self._run_serial, self.cancel_ssh), name="serial", daemon=True
+        )
+        ssh_thread = threading.Thread(
+            target=self._run_thread, args=(self._run_ssh, self.cancel_run), name="ssh", daemon=True
+        )
 
         with self._tftp_server_factory(self.initramfs_path, str(self.local_ip_interface.ip)):
             try:
@@ -158,11 +202,20 @@ class FlashSession:
                     # Without a timeout, join() cannot be interrupted by Ctrl-C on Windows.
                     while thread.is_alive():
                         thread.join(5)
+            except (KeyboardInterrupt, SystemExit, SystemError):
+                logger.warning("Aborting the flash")
+                self.cancel_run()
+                for thread in (serial_thread, ssh_thread):
+                    if thread.is_alive():
+                        thread.join(2)
+                return
 
+            # Stopping the TFTP server takes several seconds. Report the success before that,
+            # so that the user sees it even if Ctrl-C interrupts the wait.
+            if self._failure is None:
                 logger.info(
                     "All steps finished. Give the AP some time to reboot and then access it on http://192.168.1.1"
                 )
-            except (KeyboardInterrupt, SystemExit, SystemError):
-                logger.warning("Aborting main process")
-            finally:
-                self.cancel_run()
+
+        if self._failure is not None:
+            raise self._failure
