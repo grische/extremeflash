@@ -2,7 +2,7 @@
 
 import pytest
 
-from extremeflash.ws import get_model_name_from_printenv
+from extremeflash.models import get_model_from_printenv
 
 
 def _printenv(model_name: str) -> str:
@@ -22,16 +22,16 @@ def _printenv(model_name: str) -> str:
     ],
 )
 def test_recognizes_supported_models(model_name, expected_name):
-    assert get_model_name_from_printenv(_printenv(model_name)) == expected_name
+    assert get_model_from_printenv(_printenv(model_name)).name == expected_name
 
 
 def test_missing_model_raises():
     with pytest.raises(RuntimeWarning, match="no MODEL name"):
-        get_model_name_from_printenv("foo=bar\r\nbaz=qux\r\n")
+        get_model_from_printenv("foo=bar\r\nbaz=qux\r\n")
 
 
 @pytest.mark.parametrize("model_name", ["AP9999z", "XAP3710"])
 def test_unknown_model_raises(model_name):
     """A supported name only counts at the start of the model name."""
     with pytest.raises(RuntimeWarning, match=f"Unexpected Model {model_name}"):
-        get_model_name_from_printenv(_printenv(model_name))
+        get_model_from_printenv(_printenv(model_name))

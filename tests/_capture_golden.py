@@ -18,12 +18,13 @@ from pathlib import Path
 from unittest.mock import patch
 
 from extremeflash.helpers import event_keep_serial_active
-from extremeflash.ws import SUPPORTED_MODELS, boot_via_tftp
+from extremeflash.models import SUPPORTED_MODELS, ApModel
+from extremeflash.ws import boot_via_tftp
 
 from .fakes import FakeSerial
 
 
-def capture_for_model(model: str) -> bytes:
+def capture_for_model(model: ApModel) -> bytes:
     # boot_via_tftp issues several `write_to_serial` calls before the TFTP-watch
     # loop, each of which calls `ser.readline()` to log the device's echo. Those
     # readlines consume from the same scripted queue, so we provide a generous
@@ -49,11 +50,11 @@ def main() -> None:
     out_dir = Path(__file__).parent / "fixtures"
     out_dir.mkdir(exist_ok=True)
     for model in SUPPORTED_MODELS:
-        if model == "AP3715":
-            print(f"skipping {model} (its sequence is written out in tests/test_boot_via_tftp.py)")
+        if model.name == "AP3715":
+            print(f"skipping {model.name} (its sequence is written out in tests/test_boot_via_tftp.py)")
             continue
         bytes_out = capture_for_model(model)
-        target = out_dir / f"boot_via_tftp_{model}.bytes"
+        target = out_dir / f"boot_via_tftp_{model.name}.bytes"
         target.write_bytes(bytes_out)
         print(f"wrote {target} ({len(bytes_out)} bytes)")
 

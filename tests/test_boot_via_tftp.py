@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from extremeflash.helpers import event_keep_serial_active
+from extremeflash.models import SUPPORTED_MODELS
 from extremeflash.ws import boot_via_tftp
 
 from .fakes import FakeSerial
@@ -37,7 +38,8 @@ def _drive_boot_via_tftp(model_name: str) -> bytes:
         fake.inject(placeholder)
     tftp_ip = ipaddress.ip_interface("192.168.1.70/24")
     new_ap_ip = ipaddress.ip_interface("192.168.1.254/24")
-    boot_via_tftp(fake, tftp_ip, "openwrt-initramfs.bin", new_ap_ip, model_name)
+    model = next(m for m in SUPPORTED_MODELS if m.name == model_name)
+    boot_via_tftp(fake, tftp_ip, "openwrt-initramfs.bin", new_ap_ip, model)
     return b"".join(fake.writes)
 
 
