@@ -6,8 +6,8 @@ import logging
 
 import serial
 
+from .flash_session import main
 from .models import SUPPORTED_MODELS
-from .ws import main
 
 
 def test_serial_port(potential_serial_port):

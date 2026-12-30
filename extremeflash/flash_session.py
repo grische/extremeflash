@@ -1,0 +1,94 @@
+"""Run one flash: the TFTP server, the serial conversation and the SSH upload."""
+
+import ipaddress
+import logging
+import pathlib
+from threading import Thread
+from typing import Optional, Union
+
+import serial
+
+from .helpers import (
+    boot_set_ips,
+    boot_wait_for_brlan,
+    bootup_interrupt,
+    bootup_login,
+    bootup_login_verification,
+    event_keep_serial_active,
+    event_ssh_ready,
+    keep_logging_until_reboot,
+    post_cleanup,
+)
+from .ip_planning import setting_up_ips
+from .ssh_flasher import start_ssh
+from .tftp_server import TftpServer
+from .ws import boot_via_tftp, bootup_set_boot_openwrt, wait_for_ramboot
+
+
+def start_tftp_boot_via_serial(
+    name: str,
+    tftp_ip: Union[ipaddress.IPv4Interface, ipaddress.IPv6Interface],
+    tftp_file: str,
+    new_ap_ip: Union[ipaddress.IPv4Interface, ipaddress.IPv6Interface],
+    dryrun: bool = False,
+):
+    with serial.Serial(port=name, baudrate=115200, timeout=30) as ser:
+        logging.info(f"Starting to connect to serial port {ser.name}")
+        event_keep_serial_active.set()
+
+        bootup_interrupt(ser)
+        bootup_login(ser)
+        bootup_login_verification(ser)
+        model = bootup_set_boot_openwrt(ser, dryrun)
+        boot_via_tftp(ser, tftp_ip, tftp_file, new_ap_ip, model)
+        wait_for_ramboot(ser)
+        boot_wait_for_brlan(ser)
+        boot_set_ips(ser, new_ap_ip)
+        event_ssh_ready.set()
+        keep_logging_until_reboot(ser)
+
+
+def main(
+    serial_port: str,
+    initramfs_path_str: str,
+    sysupgrade_path_str: str,
+    local_ip: str,
+    ap_ip: Optional[str] = None,
+    dryrun: bool = False,
+):
+    ap_ip_interface, local_ip_interface = setting_up_ips(local_ip, ap_ip)
+
+    initramfs_path = pathlib.Path(initramfs_path_str)
+    sysupgrade_path = pathlib.Path(sysupgrade_path_str)
+
+    tftp_server = TftpServer(initramfs_path_str, listenip=str(local_ip_interface.ip))
+    tftp_server.start()
+    serial_thread = None
+    ssh_thread = None
+    try:
+        serial_thread = Thread(
+            target=start_tftp_boot_via_serial,
+            args=[serial_port, local_ip_interface, initramfs_path.name, ap_ip_interface, dryrun],
+            daemon=True,
+        )
+        ssh_thread = Thread(target=start_ssh, args=[sysupgrade_path, str(ap_ip_interface.ip), dryrun])
+        logging.debug("Starting serial thread")
+        serial_thread.start()
+        logging.debug("Starting ssh thread")
+        ssh_thread.start()
+
+        logging.debug("Waiting for ssh thread")
+        # Strange workaround to allow ctrl+c or system stop events during a join()
+        while ssh_thread.is_alive():
+            ssh_thread.join(5)  # wait for SSH to conclude its actions
+
+        logging.debug("Waiting for serial thread")
+        # Strange workaround to allow ctrl+c or system stop events during a join()
+        while serial_thread.is_alive():
+            serial_thread.join(5)
+
+        logging.info("All steps finished. Give the AP some time to reboot and then access it on http://192.168.1.1")
+    except (KeyboardInterrupt, SystemExit, SystemError):
+        logging.warning("Aborting main process")
+    finally:
+        post_cleanup(tftp_server, ssh_thread, serial_thread)
