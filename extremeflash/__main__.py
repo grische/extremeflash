@@ -119,7 +119,10 @@ def _configure_logging(verbose: bool) -> None:
     loglevel = logging.DEBUG if verbose else logging.INFO
     logging.basicConfig(level=loglevel)
     logging.getLogger("tftpy").setLevel(max(loglevel, logging.WARNING))  # tftpy is very spammy
-    logging.getLogger("paramiko.transport").setLevel(loglevel)
+    # paramiko logs the traceback of a failed connection at error level and then raises the
+    # exception. The CLI reports it as SshFlashError, so the normal output omits paramiko's
+    # copy. --verbose shows paramiko's own log.
+    logging.getLogger("paramiko.transport").setLevel(logging.DEBUG if verbose else logging.CRITICAL)
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:

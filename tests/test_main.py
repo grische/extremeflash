@@ -127,6 +127,29 @@ def test_flash_error_returns_1_and_logs_the_message(session_class, caplog):
     assert "Traceback" not in caplog.text
 
 
+@pytest.mark.parametrize(
+    "options,root_level,paramiko_level",
+    [
+        ([], logging.INFO, logging.CRITICAL),
+        (["--verbose"], logging.DEBUG, logging.DEBUG),
+        (["--debug"], logging.DEBUG, logging.DEBUG),
+        (["-v"], logging.DEBUG, logging.DEBUG),
+    ],
+)
+def test_log_levels(session_class, monkeypatch, options, root_level, paramiko_level):
+    """tftpy logs every packet. paramiko logs tracebacks for failures that the CLI reports itself."""
+    root = logging.getLogger()
+    with monkeypatch.context() as patch:
+        # logging.basicConfig() does nothing if the root logger has a handler, and pytest
+        # adds its own ones for the duration of the test.
+        patch.setattr(root, "handlers", [])
+        assert cli.main([*ARGUMENTS, *options]) == 0
+        assert len(root.handlers) == 1, "without a handler, only warnings and errors are printed"
+    assert root.level == root_level
+    assert logging.getLogger("tftpy").level == logging.WARNING
+    assert logging.getLogger("paramiko.transport").level == paramiko_level
+
+
 def test_missing_image_returns_1_and_logs_the_path(tmp_path, monkeypatch, caplog):
     monkeypatch.chdir(tmp_path)
     assert cli.main(ARGUMENTS) == 1
