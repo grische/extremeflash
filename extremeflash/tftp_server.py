@@ -108,6 +108,9 @@ class TftpServer:
             server.listen(self.listenip, self.port)
         except Exception as exc:  # pylint: disable=broad-exception-caught
             self._error = exc
+            # tftpy only closes its socket after a requested stop. It is None if it was not created.
+            if server.sock is not None:
+                server.sock.close()
             if server.is_running.is_set():
                 # start() has already returned, so nobody else reports this error.
                 logger.exception("The TFTP server stopped unexpectedly")

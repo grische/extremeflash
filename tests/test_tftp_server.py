@@ -175,7 +175,15 @@ def test_server_that_does_not_stop_in_time_is_logged(initramfs, monkeypatch, cap
         thread.join()
 
 
-def test_port_in_use_raises_and_cleans_up(initramfs, tmp_root, caplog):
+def test_port_in_use_raises_and_cleans_up(initramfs, tmp_root, caplog, monkeypatch):
+    servers = []
+    listen = tftpy.TftpServer.listen
+
+    def recording_listen(self, ip, port):
+        servers.append(self)
+        listen(self, ip, port)
+
+    monkeypatch.setattr(tftpy.TftpServer, "listen", recording_listen)
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
@@ -187,6 +195,7 @@ def test_port_in_use_raises_and_cleans_up(initramfs, tmp_root, caplog):
     assert excinfo.value.__cause__.errno == errno.EADDRINUSE
     assert str(excinfo.value).endswith(str(excinfo.value.__cause__)), "the hints belong to other errors"
     assert "stopped unexpectedly" not in caplog.text, "start() already reports this error"
+    assert [server.sock.fileno() for server in servers] == [-1], "the socket must be closed"
     assert list(tmp_root.iterdir()) == []
     server.stop()
 
