@@ -35,6 +35,7 @@ from .models import ApModel, get_model_from_printenv
 from .serial_console import (
     SerialPort,
     debug_serial,
+    decode_serial,
     readline_from_serial,
     write_to_serial,
 )
@@ -43,6 +44,10 @@ logger = logging.getLogger(__name__)
 
 
 def bootup_interrupt(ser: SerialPort, cancel: Event):
+    """Watch for the U-Boot diag prompt and send `x` to enter the boot prompt.
+
+    The prompt has no trailing newline, so it cannot be read as a line.
+    """
     bootlog_buffer = ""
 
     while True:
@@ -52,12 +57,7 @@ def bootup_interrupt(ser: SerialPort, cancel: Event):
         if ser.in_waiting == 0:
             continue
 
-        try:
-            new_data = ser.read(ser.in_waiting).decode("ascii")
-        except UnicodeDecodeError as e:
-            logger.warning(f"Failed to decode serial data: {e}")
-            new_data = str(ser.read(ser.in_waiting))
-        bootlog_buffer += new_data
+        bootlog_buffer += decode_serial(ser.read(ser.in_waiting))
 
         # Only print full lines to debug output
         while "\n" in bootlog_buffer:

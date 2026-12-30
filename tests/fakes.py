@@ -1,5 +1,6 @@
 """Test doubles for hardware/IO dependencies."""
 
+import threading
 import time
 from collections import deque
 
@@ -109,3 +110,32 @@ class FakeSerial:
 
     def __exit__(self, exc_type, exc_value, traceback):
         self.close()
+
+
+class ChunkedSerial(FakeSerial):
+    """FakeSerial that receives each scripted chunk only after the previous one was read.
+
+    `in_waiting` of a real port often covers only a part of the output that is on its way.
+    """
+
+    def _available(self) -> int:
+        return len(self._buffer[0]) if self._buffer else 0
+
+
+class CancelAfterChecks(threading.Event):
+    """A `cancel` event that becomes set after `limit` checks.
+
+    Some steps have no time limit. With this event, such a step raises OperationCancelled
+    if it misses the output that ends it. With a plain Event it would never return.
+    """
+
+    def __init__(self, limit=1000):
+        super().__init__()
+        self._checks_left = limit
+
+    def is_set(self) -> bool:
+        if self._checks_left == 0:
+            self.set()
+        else:
+            self._checks_left -= 1
+        return super().is_set()
