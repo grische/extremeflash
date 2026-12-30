@@ -71,7 +71,9 @@ class SshFlash(Protocol):  # pylint: disable=too-few-public-methods
 
 
 def _open_serial_port(port: str) -> AbstractContextManager[SerialPort]:
-    return serial.Serial(port=port, baudrate=BAUDRATE, timeout=30)
+    # The port timeout limits how long a blocking read can delay the reaction to
+    # `cancel` when the device sends nothing.
+    return serial.Serial(port=port, baudrate=BAUDRATE, timeout=1)
 
 
 class FlashSession:

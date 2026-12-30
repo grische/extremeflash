@@ -6,8 +6,10 @@ import signal
 import sys
 import threading
 import time
+from unittest.mock import MagicMock
 
 import pytest
+import serial
 
 from extremeflash.exceptions import (
     ConfigError,
@@ -344,6 +346,17 @@ def test_serial_failure_after_the_ssh_side_has_finished(env, log):
         session.run()
     assert not session.cancel.is_set()
     assert SUCCESS_MESSAGE not in log.text
+
+
+def test_default_serial_port_has_a_read_timeout(env, monkeypatch):
+    """Without the timeout, a read would block until the AP sends data and never see `cancel`."""
+    serial_class = MagicMock(return_value=env.serial)
+    monkeypatch.setattr(serial, "Serial", serial_class)
+    session = env.session(serial_factory=None, ssh_flash=lambda *_args, **_kwargs: session.cancel_run())
+    with pytest.raises(OperationCancelled):
+        session.run()
+    serial_class.assert_called_once_with(port="/dev/fakeserial", baudrate=115200, timeout=1)
+    env.assert_stopped()
 
 
 def test_failure_is_logged_while_the_other_side_is_still_running(env, log):
