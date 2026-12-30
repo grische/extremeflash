@@ -29,10 +29,15 @@ import re
 import time
 from threading import Event
 
-from .exceptions import UBootError
+from .exceptions import OperationCancelled, UBootError
 from .ip_planning import IPInterface
 from .models import ApModel, get_model_from_printenv
-from .serial_console import SerialPort, debug_serial, readline_from_serial, write_to_serial
+from .serial_console import (
+    SerialPort,
+    debug_serial,
+    readline_from_serial,
+    write_to_serial,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -40,7 +45,9 @@ logger = logging.getLogger(__name__)
 def bootup_interrupt(ser: SerialPort, cancel: Event):
     bootlog_buffer = ""
 
-    while not cancel.is_set():
+    while True:
+        if cancel.is_set():
+            raise OperationCancelled("cancel set before the U-Boot diagnostics prompt appeared")
         time.sleep(0.01)
         if ser.in_waiting == 0:
             continue
@@ -68,7 +75,9 @@ def bootup_interrupt(ser: SerialPort, cancel: Event):
 
 
 def bootup_login(ser: SerialPort, cancel: Event):
-    while not cancel.is_set():
+    while True:
+        if cancel.is_set():
+            raise OperationCancelled("cancel set before the U-Boot login was complete")
         line = readline_from_serial(ser)
 
         if "[30s timeout]" in line:
@@ -94,7 +103,9 @@ def bootup_login_verification(ser: SerialPort, cancel: Event):
     # might not receive enough bytes to ever continue.
     assert len(prompt_string_backup) == len(prompt_string)
     # Reading byte by byte because there is no linebreak after the prompt
-    while not cancel.is_set():
+    while True:
+        if cancel.is_set():
+            raise OperationCancelled("cancel set before the U-Boot prompt appeared")
         # only read chars if there are enough bytes in wait from the buffer
         if ser.in_waiting > len(prompt_string):
             chars = ser.read(ser.in_waiting).decode("ascii")
@@ -184,7 +195,9 @@ def boot_via_tftp(
     )
 
     # wait until TFTP transfer is complete
-    while not cancel.is_set():
+    while True:
+        if cancel.is_set():
+            raise OperationCancelled("cancel set before the TFTP transfer was complete")
         line = readline_from_serial(ser)
 
         if "Bytes transferred" in line:
@@ -218,7 +231,9 @@ def is_kernel_booting(line: str) -> bool:
 def wait_for_ramboot(ser: SerialPort, cancel: Event):
     max_retries = 2
     cur_retries = 0
-    while not cancel.is_set():
+    while True:
+        if cancel.is_set():
+            raise OperationCancelled("cancel set before the kernel started")
         line = readline_from_serial(ser)
 
         if "Retry count exceeded" in line:  # TFTP boot failed
@@ -250,7 +265,9 @@ def boot_wait_for_brlan(ser: SerialPort, cancel: Event):
     # It seems that the second "up" happens after eth0 has entered promiscuous mode
     # and after the bridge has been created
 
-    while not cancel.is_set():
+    while True:
+        if cancel.is_set():
+            raise OperationCancelled("cancel set before br-lan was ready")
         line = readline_from_serial(ser)
 
         if "br-lan: link becomes ready" in line or (  # OpenWRT 22.10 and earlier
@@ -275,7 +292,9 @@ def boot_set_ips(ser: SerialPort, new_ap_ip: IPInterface) -> None:
 
 
 def keep_logging_until_reboot(ser: SerialPort, cancel: Event):
-    while not cancel.is_set():
+    while True:
+        if cancel.is_set():
+            raise OperationCancelled("cancel set before the reboot")
         if ser.in_waiting > 5:
             line = readline_from_serial(ser)
             if "Upgrade completed" in line:

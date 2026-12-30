@@ -6,6 +6,8 @@ import threading
 import paramiko
 import scp
 
+from .exceptions import OperationCancelled
+
 logger = logging.getLogger(__name__)
 
 
@@ -21,11 +23,15 @@ def run_ssh_flash(
 
     To cancel a waiting call, set `abort` before `ready`, because `abort` is checked as
     soon as `ready` is set.
+
+    A normal return means that the sysupgrade command was run.
+
+    Raises OperationCancelled if `abort` was set before the connection.
     """
     logger.info("SSH waiting for ready signal.")
     ready.wait()
     if abort.is_set():
-        return
+        raise OperationCancelled("abort set before the SSH connection")
     logger.info("SSH Starting")
     with paramiko.Transport(ap_ip) as transport:
         transport.connect()  # ignoring all security
