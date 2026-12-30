@@ -41,7 +41,7 @@ class TftpServer:
             copyfile(self.filepath, Path(self._tmpdir.name) / self.filepath.name)
             self._server = tftpy.TftpServer(self._tmpdir.name)
             logger.info(f"Starting TFTP server on {self.listenip}:{self.port} for {self.filepath}")
-            self._thread = Thread(target=self._server.listen, args=[self.listenip, self.port])
+            self._thread = Thread(target=self._server.listen, args=[self.listenip, self.port], daemon=True)
             self._thread.start()
         except BaseException:
             # __exit__ does not run if __enter__ raises.
