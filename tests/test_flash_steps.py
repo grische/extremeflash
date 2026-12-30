@@ -19,6 +19,7 @@ from extremeflash.flash_steps import (
     boot_wait_for_brlan,
     bootup_interrupt,
     bootup_login,
+    bootup_login_verification,
     keep_logging_until_reboot,
     wait_for_ramboot,
 )
@@ -239,6 +240,15 @@ class CancellingSerial(RecordingSerial):
     def in_waiting(self):
         self._check_cancel()
         return super().in_waiting
+
+
+# Literal text and not UBOOT_PROMPTS. Removing a prompt from there must fail a test.
+@pytest.mark.parametrize("prompt", [b"Boot (PRI)->", b"Boot (BAK)->"])
+def test_bootup_login_verification_accepts_both_prompts(events, prompt):
+    ser = RecordingSerial(events, [b"password: new2day\r\n\r\n" + prompt])
+    bootup_login_verification(ser, threading.Event())
+    assert ser.in_waiting == 0
+    assert events == []
 
 
 FORWARDING = b"br-lan: port 1(eth0) entered forwarding state\r\n"

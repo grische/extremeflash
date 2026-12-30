@@ -43,6 +43,9 @@ from .serial_console import (
 
 logger = logging.getLogger(__name__)
 
+# The prompt names the boot partition that is in use: primary or backup.
+UBOOT_PROMPTS = ("Boot (PRI)->", "Boot (BAK)->")
+
 # Factory default credentials of the U-Boot shell.
 UBOOT_USER = "admin"
 UBOOT_PASSWORD = "new2day"
@@ -120,29 +123,21 @@ def bootup_login(ser: SerialPort, cancel: Event):
 
 
 def bootup_login_verification(ser: SerialPort, cancel: Event):
-    prompt_string = "Boot (PRI)->"
-    prompt_string_backup = "Boot (BAK)->"
-    # The assertion ensures that both prompt strings have the same length, which is crucial
-    # for the buffer reading logic in the loop below. If the strings had different lengths,
-    # the code might not read enough bytes from the buffer to recognize either prompt or
-    # might not receive enough bytes to ever continue.
-    assert len(prompt_string_backup) == len(prompt_string)
-    # Reading byte by byte because there is no linebreak after the prompt
-    while True:
-        if cancel.is_set():
-            raise OperationCancelled("cancel set before the U-Boot prompt appeared")
-        # only read chars if there are enough bytes in wait from the buffer
-        if ser.in_waiting > len(prompt_string):
-            chars = ser.read(ser.in_waiting).decode("ascii")
-            log_serial(chars)
+    """Wait for the U-Boot prompt confirming login succeeded.
 
-            if prompt_string in chars or prompt_string_backup in chars:
-                logger.info("U-Boot login successful!")
-                break
+    Other output before the prompt is ignored.
 
-            raise UBootError("U-Boot login failed :((")
-
-        time.sleep(0.01)
+    Timeout: 30 s — login response should arrive within seconds; 30 s is generous
+    headroom over real-world latency.
+    """
+    read_until_prompt(
+        ser,
+        prompts=UBOOT_PROMPTS,
+        cancel=cancel,
+        timeout=30,
+        waiting_for=f"the U-Boot prompt after the login (is the U-Boot password different from '{UBOOT_PASSWORD}'?)",
+    )
+    logger.info("U-Boot login successful!")
 
 
 def bootup_set_boot_openwrt(ser: SerialPort, dryrun: bool = False) -> ApModel:
