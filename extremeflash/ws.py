@@ -40,11 +40,11 @@ from .helpers import (
     keep_logging_until_reboot,
     post_cleanup,
     readline_from_serial,
-    start_ssh,
     write_to_serial,
 )
 from .ip_planning import setting_up_ips
 from .models import ApModel, get_model_from_printenv
+from .ssh_flasher import start_ssh
 from .tftp_server import TftpServer
 
 
