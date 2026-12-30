@@ -263,10 +263,15 @@ class FlashSession:
             # Stopping the TFTP server takes several seconds. Report the success before that,
             # so that the user sees it even if Ctrl-C interrupts the wait.
             if self._failure is None and not cancelled:
-                logger.info(
-                    "All steps finished. "
-                    f"Give the AP some time to reboot and then access it on http://{OPENWRT_DEFAULT_IP}"
-                )
+                if self.dryrun:
+                    logger.info(
+                        "Dry run finished. No persistent change was made. The AP reboots into its previous firmware."
+                    )
+                else:
+                    logger.info(
+                        "All steps finished. "
+                        f"Give the AP some time to reboot and then access it on http://{OPENWRT_DEFAULT_IP}"
+                    )
 
         if self._failure is not None:
             raise self._failure

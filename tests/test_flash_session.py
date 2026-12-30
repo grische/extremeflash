@@ -583,8 +583,11 @@ STEPS = [
 ]
 
 
-@pytest.mark.parametrize("dryrun", [False, True])
-def test_complete_run(env, log, monkeypatch, virtual_time, dryrun):
+@pytest.mark.parametrize(
+    "dryrun,final_message",
+    [(False, SUCCESS_MESSAGE), (True, "Dry run finished. No persistent change was made.")],
+)
+def test_complete_run(env, log, monkeypatch, virtual_time, dryrun, final_message):
     env.serial = ScriptedAccessPoint()
     fake_tftp_server = env.tftp_server
     messages_before_tftp_stop = []
@@ -675,6 +678,7 @@ def test_complete_run(env, log, monkeypatch, virtual_time, dryrun):
         b"ip -4 address show\n",
     ]
     assert ("Flashing successful." in log.text) is not dryrun
-    assert log.messages[-1].startswith(SUCCESS_MESSAGE)
+    assert (SUCCESS_MESSAGE in log.text) is not dryrun
+    assert log.messages[-1].startswith(final_message)
     assert messages_before_tftp_stop == log.messages
     env.assert_stopped()
