@@ -7,7 +7,10 @@ import time
 
 import pytest
 
-from extremeflash.exceptions import FlashError
+from extremeflash.exceptions import (
+    FlashError,
+    UBootError,
+)
 from extremeflash.flash_session import FlashSession
 
 SUCCESS_MESSAGE = "All steps finished"
@@ -106,7 +109,7 @@ def test_run_waits_for_the_ssh_side_after_a_serial_failure(env):
 
     @contextlib.contextmanager
     def serial_factory(_port):
-        raise FlashError("write failed")
+        raise UBootError("write failed")
         yield
 
     def ssh_flash(*_args, ready, **_kwargs):
@@ -114,7 +117,7 @@ def test_run_waits_for_the_ssh_side_after_a_serial_failure(env):
         time.sleep(0.2)  # enough time for a run() that does not wait to stop the TFTP server
         env.tftp_events.append(("ssh ended",))
 
-    with pytest.raises(FlashError):
+    with pytest.raises(UBootError):
         env.session(serial_factory=serial_factory, ssh_flash=ssh_flash).run()
     assert env.tftp_events[1:] == [("ssh ended",), ("stop",)]
 
@@ -126,11 +129,11 @@ def test_serial_failure_after_the_ssh_side_has_finished(env, log):
     @contextlib.contextmanager
     def serial_factory(_port):
         assert ssh_finished.wait(10), "the SSH side did not finish"
-        raise FlashError("no reboot")
+        raise UBootError("no reboot")
         yield
 
     session = env.session(serial_factory=serial_factory, ssh_flash=lambda *_args, **_kwargs: ssh_finished.set())
-    with pytest.raises(FlashError, match="no reboot"):
+    with pytest.raises(UBootError, match="no reboot"):
         session.run()
     assert not session.cancel.is_set()
     assert SUCCESS_MESSAGE not in log.text
@@ -141,7 +144,7 @@ def test_failure_is_logged_while_the_other_side_is_still_running(env, log):
 
     @contextlib.contextmanager
     def serial_factory(_port):
-        raise FlashError("write failed")
+        raise UBootError("write failed")
         yield
 
     def ssh_flash(*args, **kwargs):
@@ -150,7 +153,7 @@ def test_failure_is_logged_while_the_other_side_is_still_running(env, log):
         finally:
             log_while_ssh_runs.extend(log.record_tuples)
 
-    with pytest.raises(FlashError):
+    with pytest.raises(UBootError):
         env.session(serial_factory=serial_factory, ssh_flash=ssh_flash).run()
     message = "Stopping the other side, because the serial side failed: write failed"
     assert ("extremeflash.flash_session", logging.WARNING, message) in log_while_ssh_runs
@@ -161,14 +164,14 @@ def test_serial_failure_wins_over_later_ssh_failure(env, log):
 
     @contextlib.contextmanager
     def serial_factory(_port):
-        raise FlashError("first")
+        raise UBootError("first")
         yield
 
     def ssh_flash(*args, **kwargs):
         ssh_flash_until_abort(*args, **kwargs)
         raise FlashError("second")
 
-    with pytest.raises(FlashError, match="first"):
+    with pytest.raises(UBootError, match="first"):
         env.session(serial_factory=serial_factory, ssh_flash=ssh_flash).run()
     (record,) = [record for record in log.records if "after the first failure" in record.getMessage()]
     assert record.levelno == logging.DEBUG

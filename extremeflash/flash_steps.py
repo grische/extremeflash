@@ -25,11 +25,11 @@ Every step takes the open serial port. Steps that wait for the device also take 
 """
 
 import logging
-import os
 import re
 import time
 from threading import Event
 
+from .exceptions import UBootError
 from .ip_planning import IPInterface
 from .models import ApModel, get_model_from_printenv
 from .serial_console import SerialPort, debug_serial, readline_from_serial, write_to_serial
@@ -236,10 +236,7 @@ def wait_for_ramboot(ser: SerialPort, cancel: Event):
 
         elif "ERROR: can't get kernel image!" in line:
             # https://github.com/u-boot/u-boot/blob/8c39999acb726ef083d3d5de12f20318ee0e5070/boot/bootm.c#L123
-            logger.error("Unable to boot initramfs file. Check you provided the correct file. Aborting.")
-
-            # pylint: disable=protected-access
-            os._exit(1)
+            raise UBootError("Unable to boot initramfs file. Check you provided the correct file. Aborting.")
 
         elif is_kernel_booting(line):
             logger.info("Booting Linux kernel in RAM")
