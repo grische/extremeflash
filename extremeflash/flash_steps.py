@@ -26,17 +26,15 @@ import os
 import re
 import time
 
-import serial
-
 from .helpers import event_keep_serial_active
 from .ip_planning import IPInterface
 from .models import ApModel, get_model_from_printenv
-from .serial_console import debug_serial, readline_from_serial, write_to_serial
+from .serial_console import SerialPort, debug_serial, readline_from_serial, write_to_serial
 
 logger = logging.getLogger(__name__)
 
 
-def bootup_interrupt(ser: serial.Serial):
+def bootup_interrupt(ser: SerialPort):
     bootlog_buffer = ""
 
     while event_keep_serial_active.is_set():
@@ -66,7 +64,7 @@ def bootup_interrupt(ser: serial.Serial):
             break
 
 
-def bootup_login(ser: serial.Serial):
+def bootup_login(ser: SerialPort):
     while event_keep_serial_active.is_set():
         line = readline_from_serial(ser)
 
@@ -84,7 +82,7 @@ def bootup_login(ser: serial.Serial):
         time.sleep(0.01)
 
 
-def bootup_login_verification(ser: serial.Serial):
+def bootup_login_verification(ser: SerialPort):
     prompt_string = "Boot (PRI)->"
     prompt_string_backup = "Boot (BAK)->"
     # The assertion ensures that both prompt strings have the same length, which is crucial
@@ -108,7 +106,7 @@ def bootup_login_verification(ser: serial.Serial):
         time.sleep(0.01)
 
 
-def bootup_set_boot_openwrt(ser: serial.Serial, dryrun: bool = False) -> ApModel:
+def bootup_set_boot_openwrt(ser: SerialPort, dryrun: bool = False) -> ApModel:
     ser.write(b"printenv\n")
     time.sleep(1)
     printenv_return = ser.read(ser.in_waiting).decode("ascii")
@@ -161,7 +159,7 @@ def bootup_set_boot_openwrt(ser: serial.Serial, dryrun: bool = False) -> ApModel
 
 
 def boot_via_tftp(
-    ser: serial.Serial,
+    ser: SerialPort,
     tftp_ip: IPInterface,
     tftp_file: str,
     new_ap_ip: IPInterface,
@@ -213,7 +211,7 @@ def is_kernel_booting(line: str) -> bool:
     return False
 
 
-def wait_for_ramboot(ser: serial.Serial):
+def wait_for_ramboot(ser: SerialPort):
     max_retries = 2
     cur_retries = 0
     while event_keep_serial_active.is_set():
@@ -246,7 +244,7 @@ def wait_for_ramboot(ser: serial.Serial):
         time.sleep(0.01)
 
 
-def boot_wait_for_brlan(ser: serial.Serial):
+def boot_wait_for_brlan(ser: SerialPort):
     # The "eth0: Link is Up" comes up, then goes down again and then comes up again
     # It seems that the second "up" happens after eth0 has entered promiscuous mode
     # and after the bridge has been created
@@ -264,7 +262,7 @@ def boot_wait_for_brlan(ser: serial.Serial):
         time.sleep(0.1)
 
 
-def boot_set_ips(ser: serial.Serial, new_ap_ip: IPInterface) -> None:
+def boot_set_ips(ser: SerialPort, new_ap_ip: IPInterface) -> None:
     logger.info(f"Setting new AP ip to {new_ap_ip}")
     ip_str = new_ap_ip.with_prefixlen.encode("ascii")
 
@@ -275,7 +273,7 @@ def boot_set_ips(ser: serial.Serial, new_ap_ip: IPInterface) -> None:
     time.sleep(0.5)
 
 
-def keep_logging_until_reboot(ser: serial.Serial):
+def keep_logging_until_reboot(ser: SerialPort):
     while event_keep_serial_active.is_set():
         if ser.in_waiting > 5:
             line = readline_from_serial(ser)

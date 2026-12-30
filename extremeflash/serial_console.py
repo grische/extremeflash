@@ -2,17 +2,33 @@
 
 import logging
 import time
-
-import serial
+from typing import Optional, Protocol
 
 logger = logging.getLogger(__name__)
+
+
+class SerialPort(Protocol):
+    """The part of `serial.Serial` that this package uses."""
+
+    @property
+    def in_waiting(self) -> int:
+        """Number of received bytes that can be read without blocking."""
+
+    def read(self, size: int, /) -> bytes:
+        """Read up to `size` bytes. Returns fewer bytes if the port timeout elapses."""
+
+    def readline(self) -> bytes:
+        """Read up to and including the next newline, or until no byte arrives for one port timeout."""
+
+    def write(self, data: bytes, /) -> Optional[int]:
+        """Send `data`."""
 
 
 def debug_serial(string: str):
     logger.debug(string.rstrip())
 
 
-def write_to_serial(ser: serial.Serial, text: bytes, sleep: float = 0) -> str:
+def write_to_serial(ser: SerialPort, text: bytes, sleep: float = 0) -> str:
     ser.write(text)
     if sleep > 0:
         time.sleep(sleep)
@@ -22,7 +38,7 @@ def write_to_serial(ser: serial.Serial, text: bytes, sleep: float = 0) -> str:
     return return_string
 
 
-def readline_from_serial(ser: serial.Serial) -> str:
+def readline_from_serial(ser: SerialPort) -> str:
     bytestring = ser.readline()
     try:
         line = bytestring.decode("ascii")

@@ -5,7 +5,7 @@ from collections import deque
 
 
 class FakeSerial:
-    """The part of `serial.Serial` that this package uses, backed by a scripted byte stream.
+    """Implementation of the `SerialPort` protocol backed by a scripted byte stream.
 
     Byte semantics:
       - `write(b)` appends to `self.writes` (a list of bytes); never blocks. If `responses`
