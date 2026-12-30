@@ -1,7 +1,7 @@
 """Tests that pin the bytes `boot_via_tftp` sends for each supported model.
 
-They are compared with the fixtures under `tests/fixtures/`, which
-`tests/_capture_golden.py` writes.
+AP3710, AP3825 and AP3935 are compared with the fixtures under `tests/fixtures/`,
+which `tests/_capture_golden.py` writes. The AP3715 sequence is written out here.
 """
 
 import ipaddress
@@ -46,3 +46,16 @@ def test_byte_sequence_matches_golden(model_name):
     expected = (FIXTURES_DIR / f"boot_via_tftp_{model_name}.bytes").read_bytes()
     actual = _drive_boot_via_tftp(model_name)
     assert actual == expected, f"byte stream regression for {model_name}"
+
+
+def test_ap3715_byte_sequence():
+    actual = _drive_boot_via_tftp("AP3715")
+    expected = (
+        b"setenv ipaddr 192.168.1.254\n"
+        b"setenv netmask 255.255.255.0\n"
+        b"setenv serverip 192.168.1.70\n"
+        b"setenv gatewayip 192.168.1.70\n"
+        b"tftpboot 0x2000000 192.168.1.70:openwrt-initramfs.bin\n"
+        b"bootm\n"
+    )
+    assert actual == expected

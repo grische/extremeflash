@@ -185,7 +185,7 @@ def boot_via_tftp(
         write_to_serial(ser, b"tftpboot 0x1000000 " + tftp_ip_str + b":" + tftp_file.encode("ascii") + b"\n")
     elif model == "AP3935":
         write_to_serial(ser, b"tftpboot 0x42000000 " + tftp_ip_str + b":" + tftp_file.encode("ascii") + b"\n")
-    elif model == "AP3825":
+    elif model in ["AP3715", "AP3825"]:
         write_to_serial(ser, b"tftpboot 0x2000000 " + tftp_ip_str + b":" + tftp_file.encode("ascii") + b"\n")
     else:
         raise RuntimeError(f"Unknown model {model}")

@@ -9,7 +9,7 @@ Run from repo root with `poetry run python -m tests._capture_golden`. Writes one
 fixture file per supported model into `tests/fixtures/boot_via_tftp_<model>.bytes`.
 The leading underscore keeps pytest from auto-collecting the file.
 
-AP3715 has no fixture, because `boot_via_tftp` raises an exception for it.
+AP3715 has no fixture. Its sequence is written out in `tests/test_boot_via_tftp.py`.
 """
 
 import ipaddress
@@ -50,7 +50,7 @@ def main() -> None:
     out_dir.mkdir(exist_ok=True)
     for model in SUPPORTED_MODELS:
         if model == "AP3715":
-            print(f"skipping {model} (not supported by boot_via_tftp)")
+            print(f"skipping {model} (its sequence is written out in tests/test_boot_via_tftp.py)")
             continue
         bytes_out = capture_for_model(model)
         target = out_dir / f"boot_via_tftp_{model}.bytes"
