@@ -26,6 +26,18 @@ class SerialPort(Protocol):
         """Send `data`."""
 
 
+def decode_serial(data: bytes) -> str:
+    """Decode console output as ASCII and escape every other byte as `\\xNN`.
+
+    Only the non-ASCII bytes are escaped. The text around them, including the line
+    endings, stays intact, so that callers can still search it.
+
+    The Linux kernel sometimes prints bytes such as 0xea or 0x90 after
+    "Serial: 8250/16550 driver, 16 ports, IRQ sharing enabled".
+    """
+    return data.decode("ascii", errors="backslashreplace")
+
+
 def debug_serial(string: str):
     logger.debug(string.rstrip())
 
@@ -41,14 +53,6 @@ def write_to_serial(ser: SerialPort, text: bytes, sleep: float = 0) -> str:
 
 
 def readline_from_serial(ser: SerialPort) -> str:
-    bytestring = ser.readline()
-    try:
-        line = bytestring.decode("ascii")
-    except UnicodeDecodeError:
-        # We receive non-ascii/non-utf8 chars from the Linux kernel like 0xea or 0x90
-        # after "Serial: 8250/16550 driver, 16 ports, IRQ sharing enabled"
-        line = str(bytestring)
-        line.replace(r"\n", "\n")
-
+    line = decode_serial(ser.readline())
     debug_serial(line)
     return line
