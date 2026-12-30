@@ -235,22 +235,103 @@ class CancellingSerial(RecordingSerial):
         return super().in_waiting
 
 
+FORWARDING = b"br-lan: port 1(eth0) entered forwarding state\r\n"
+LINK_READY = b"IPv6: ADDRCONF(NETDEV_CHANGE): br-lan: link becomes ready\r\n"
+LINK_DOWN = b"fsl-gianfar ffe24000.ethernet eth0: Link is Down\r\n"
+
+
+class TimedSerial(FakeSerial):
+    """FakeSerial that receives each line of `schedule` at a given second of the virtual time."""
+
+    def __init__(self, schedule):
+        super().__init__(timeout=1)
+        self._schedule = list(schedule)
+
+    def readline(self):
+        while self._schedule and self._schedule[0][0] <= time.monotonic():
+            self.inject(self._schedule.pop(0)[1])
+        if self._schedule and not self._available():
+            # A read ends early if a line arrives before the port timeout.
+            time.sleep(min(self.timeout, self._schedule[0][0] - time.monotonic()))
+            return b""
+        return super().readline()
+
+
 @pytest.mark.parametrize(
-    "ready_line",
-    [
-        b"IPv6: ADDRCONF(NETDEV_CHANGE): br-lan: link becomes ready\r\n",
-        b"br-lan: port 1(eth0) entered forwarding state\r\n",
-    ],
-    ids=["OpenWrt 22.03", "OpenWrt 24.10"],
+    "ready_lines",
+    [[LINK_READY], [FORWARDING, LINK_READY], [FORWARDING]],
+    ids=["only link becomes ready", "OpenWrt 22.03", "OpenWrt 24.10"],
 )
-def test_boot_wait_for_brlan_pauses_after_the_bridge_is_ready(events, ready_line):
+def test_boot_wait_for_brlan_ends_after_the_link_has_settled(virtual_time, ready_lines):
     """The default IP is sometimes not reachable yet when the message appears."""
     earlier_lines = [
         b"IPv6: ADDRCONF(NETDEV_CHANGE): eth0: link becomes ready\r\n",
         b"br-guest: port 1(eth1) entered forwarding state\r\n",
         b"br-lan: port 1(eth0) entered blocking state\r\n",
+        b"br-lan: port 1(eth0) entered disabled state\r\n",
     ]
-    ser = RecordingSerial(events, [*earlier_lines, ready_line])
+    ser = TimedSerial([*((1, line) for line in earlier_lines), *((20, line) for line in ready_lines)])
     boot_wait_for_brlan(ser, threading.Event())
-    assert ser.in_waiting == 0, "the step must not end at an earlier line"
-    assert events == [("sleep", 2)]
+    assert time.monotonic() == pytest.approx(25, abs=0.1)
+
+
+@pytest.mark.parametrize("ready_lines", [[LINK_READY], [FORWARDING, LINK_READY], [FORWARDING]])
+def test_boot_wait_for_brlan_waits_until_the_link_is_back(virtual_time, caplog, ready_lines):
+    """The times are from the console of an AP3825i. "link becomes ready" is not printed again."""
+    caplog.set_level(logging.INFO)
+    ser = TimedSerial(
+        [
+            (30.65, b"br-lan: port 1(eth0) entered disabled state\r\n"),
+            (33.81, b"fsl-gianfar ffe24000.ethernet eth0: Link is Up - 10Mbps/Full\r\n"),
+            *((33.82, line) for line in ready_lines),
+            (36.93, LINK_DOWN),
+            (36.94, b"br-lan: port 1(eth0) entered disabled state\r\n"),
+            (40.05, b"fsl-gianfar ffe24000.ethernet eth0: Link is Up - 1Gbps/Full\r\n"),
+            (40.06, FORWARDING),
+        ]
+    )
+    boot_wait_for_brlan(ser, threading.Event())
+    assert time.monotonic() == pytest.approx(45.06, abs=0.1)
+    assert caplog.messages == ["The link of br-lan went down. Waiting for it to come back.", "br-lan is ready."]
+
+
+def test_boot_wait_for_brlan_ignores_the_link_of_other_ports(virtual_time):
+    """The WAN port of an AP3715 and an AP3935 is eth0. It never reports a state of br-lan."""
+    ser = TimedSerial([(20, b"br-lan: port 1(eth1) entered forwarding state\r\n"), (22, LINK_DOWN)])
+    boot_wait_for_brlan(ser, threading.Event())
+    assert time.monotonic() == pytest.approx(25, abs=0.1)
+
+
+@pytest.mark.parametrize(
+    "schedule",
+    [
+        [(30, FORWARDING), (33, LINK_DOWN)],
+        [
+            (second, line)
+            for start in range(0, 400, 6)
+            for second, line in ((start, FORWARDING), (start + 3, LINK_DOWN))
+        ],
+    ],
+    ids=["link stays down", "link goes up and down"],
+)
+def test_boot_wait_for_brlan_reports_a_link_that_does_not_stay_up(virtual_time, schedule):
+    """The limit does not start again after a loss of the link."""
+    with pytest.raises(SerialTimeoutError, match="^br-lan did not become ready within 180 s: its link went down"):
+        boot_wait_for_brlan(TimedSerial(schedule), threading.Event())
+    assert time.monotonic() == pytest.approx(180, abs=5)
+
+
+def test_boot_wait_for_brlan_watches_the_link_for_the_whole_time_near_the_limit(virtual_time):
+    """The limit of 180 s only applies until br-lan is ready for the last time."""
+    ser = TimedSerial([(170, FORWARDING), (173, LINK_DOWN), (178, FORWARDING)])
+    boot_wait_for_brlan(ser, threading.Event())
+    assert time.monotonic() == pytest.approx(183, abs=0.1)
+
+
+def test_boot_wait_for_brlan_ends_on_cancel_while_the_link_settles(events):
+    cancel = threading.Event()
+    ser = CancellingSerial(events, cancel, cancel_at=b"last line\r\n", responses={})
+    ser.inject(FORWARDING)
+    ser.inject(b"last line\r\n")
+    with pytest.raises(OperationCancelled):
+        boot_wait_for_brlan(ser, cancel)

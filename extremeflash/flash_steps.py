@@ -29,7 +29,7 @@ import re
 import time
 from threading import Event
 
-from .exceptions import OperationCancelled, UBootError
+from .exceptions import OperationCancelled, SerialTimeoutError, UBootError
 from .ip_planning import IPInterface
 from .models import ApModel, get_model_from_printenv
 from .serial_console import (
@@ -49,6 +49,10 @@ UBOOT_PASSWORD = "new2day"
 
 # IP address that a freshly booted OpenWrt configures on br-lan.
 OPENWRT_DEFAULT_IP = "192.168.1.1"
+
+# br-lan is only ready after its link has stayed up for this time. On an AP3825i, the link
+# went down 3.1 s after it had come up for the first time.
+BRLAN_SETTLE_SECONDS = 5
 
 
 def bootup_interrupt(ser: SerialPort, cancel: Event):
@@ -299,26 +303,69 @@ def wait_for_ramboot(ser: SerialPort, cancel: Event):
 def boot_wait_for_brlan(ser: SerialPort, cancel: Event):
     """Wait until the AP's br-lan bridge is ready to receive traffic.
 
-    The "eth0: Link is Up" comes up, then goes down again and then comes up again
-    after eth0 has entered promiscuous mode and the bridge has been created.
+    The link of the br-lan port, which is eth0 or eth1 depending on the model, comes up, then
+    goes down again and then comes up again after the port has entered promiscuous mode and the
+    bridge has been created. br-lan can report that it is ready before the link goes down. The
+    step therefore only ends after the link has stayed up for BRLAN_SETTLE_SECONDS. This also
+    covers the short time in which br-lan is ready but the default IP is still not reachable.
 
-    Timeout: 180 s — 2x the observed worst-case kernel-to-br-lan time on the slowest
-    supported model (AP3825).
+    Timeout: 180 s until br-lan is ready for the last time — 2x the observed worst-case
+    kernel-to-br-lan time on the slowest supported model (AP3825).
     """
-    read_until(
-        ser,
-        predicates={
-            # OpenWRT 22.10 and earlier:
-            "link_ready_22": lambda line: "br-lan: link becomes ready" in line,
-            # OpenWRT 24.10 and later:
-            "fwd_state_24": lambda line: "br-lan: port" in line and "entered forwarding state" in line,
-        },
-        cancel=cancel,
-        timeout=180,
-        waiting_for="the network bridge br-lan of the initramfs to become ready",
-    )
-    logger.info("br-lan is ready.")
-    time.sleep(2)  # sometimes br-lan is ready but the default IP is still not reachable
+    limit = 180
+    deadline = time.monotonic() + limit
+    timeout: float = limit
+    link_was_lost = False
+    while True:
+        try:
+            _key, line = read_until(
+                ser,
+                predicates={
+                    # OpenWRT 23.05 and earlier. Printed only once, even if the link goes down
+                    # and comes back:
+                    "link_ready_22": lambda line: "br-lan: link becomes ready" in line,
+                    # Printed by all versions each time the link comes up. The only message of
+                    # OpenWRT 24.10 and later:
+                    "fwd_state_24": lambda line: "br-lan: port" in line and "entered forwarding state" in line,
+                },
+                cancel=cancel,
+                timeout=timeout,
+                waiting_for="the network bridge br-lan of the initramfs to become ready",
+            )
+        except SerialTimeoutError as exc:
+            if not link_was_lost:
+                raise
+            # The message of `exc` only names the part of the limit that was left.
+            raise SerialTimeoutError(
+                f"br-lan did not become ready within {limit} s: its link went down and did not stay up"
+            ) from exc
+
+        port = re.search(r"br-lan: port \d+\((\S+)\)", line)
+        if _link_stays_up(ser, cancel, port.group(1) if port else ""):
+            logger.info("br-lan is ready.")
+            return
+        logger.info("The link of br-lan went down. Waiting for it to come back.")
+        link_was_lost = True
+        timeout = max(0.0, deadline - time.monotonic())
+
+
+def _link_stays_up(ser: SerialPort, cancel: Event, port: str) -> bool:
+    """Watch the link of `port` for BRLAN_SETTLE_SECONDS. Returns False as soon as it goes down.
+
+    Most models have a second port for the WAN, which is not part of br-lan. Its link does not
+    matter here. If `port` is empty, the link of every port counts.
+    """
+    try:
+        read_until(
+            ser,
+            predicates={"link_down": lambda line: f"{port}: Link is Down" in line},
+            cancel=cancel,
+            timeout=BRLAN_SETTLE_SECONDS,
+            waiting_for="the link of br-lan to go down",
+        )
+    except SerialTimeoutError:
+        return True
+    return False
 
 
 def boot_set_ips(ser: SerialPort, new_ap_ip: IPInterface) -> None:
