@@ -34,8 +34,8 @@ from .ip_planning import IPInterface
 from .models import ApModel, get_model_from_printenv
 from .serial_console import (
     SerialPort,
-    debug_serial,
     decode_serial,
+    log_serial,
     readline_from_serial,
     write_to_serial,
 )
@@ -69,12 +69,12 @@ def bootup_interrupt(ser: SerialPort, cancel: Event):
         # Only print full lines to debug output
         while "\n" in bootlog_buffer:
             line_end = bootlog_buffer.find("\n") + 1
-            debug_serial(bootlog_buffer[:line_end])
+            log_serial(bootlog_buffer[:line_end])
             bootlog_buffer = bootlog_buffer[line_end:]
 
         if "Hit 'd' for diagnostics" in bootlog_buffer:
             text = b"x"  # send interrupt key
-            debug_serial(bootlog_buffer)  # print remaining debug buffer
+            log_serial(bootlog_buffer)  # print remaining debug buffer
             logger.info(f"Sending interrupt key {text.decode()} to enter Boot prompt.")
             time.sleep(0.5)  # sleep 500ms
             ser.write(text)
@@ -116,7 +116,7 @@ def bootup_login_verification(ser: SerialPort, cancel: Event):
         # only read chars if there are enough bytes in wait from the buffer
         if ser.in_waiting > len(prompt_string):
             chars = ser.read(ser.in_waiting).decode("ascii")
-            debug_serial(chars)
+            log_serial(chars)
 
             if prompt_string in chars or prompt_string_backup in chars:
                 logger.info("U-Boot login successful!")
@@ -131,7 +131,7 @@ def bootup_set_boot_openwrt(ser: SerialPort, dryrun: bool = False) -> ApModel:
     ser.write(b"printenv\n")
     time.sleep(1)
     printenv_return = ser.read(ser.in_waiting).decode("ascii")
-    debug_serial(printenv_return)
+    log_serial(printenv_return)
     model = get_model_from_printenv(printenv_return)
 
     if "boot_openwrt" in printenv_return:
@@ -165,7 +165,7 @@ def bootup_set_boot_openwrt(ser: SerialPort, dryrun: bool = False) -> ApModel:
     time.sleep(model.saveenv_wait_seconds)
 
     saveenv_return = ser.read(ser.in_waiting).decode("ascii")
-    debug_serial(saveenv_return)
+    log_serial(saveenv_return)
 
     save_env_success = False
 

@@ -38,8 +38,9 @@ def decode_serial(data: bytes) -> str:
     return data.decode("ascii", errors="backslashreplace")
 
 
-def debug_serial(string: str):
-    logger.debug(string.rstrip())
+def log_serial(text: str) -> None:
+    """Write console output to the debug log without its trailing newline."""
+    logger.debug(text.rstrip())
 
 
 def write_to_serial(ser: SerialPort, text: bytes, sleep: float = 0) -> str:
@@ -48,11 +49,11 @@ def write_to_serial(ser: SerialPort, text: bytes, sleep: float = 0) -> str:
         time.sleep(sleep)
 
     return_string = decode_serial(ser.readline())
-    debug_serial(return_string)
+    log_serial(return_string)
     return return_string
 
 
 def readline_from_serial(ser: SerialPort) -> str:
     line = decode_serial(ser.readline())
-    debug_serial(line)
+    log_serial(line)
     return line
