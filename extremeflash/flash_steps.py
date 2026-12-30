@@ -140,11 +140,19 @@ def bootup_login_verification(ser: SerialPort, cancel: Event):
     logger.info("U-Boot login successful!")
 
 
-def bootup_set_boot_openwrt(ser: SerialPort, dryrun: bool = False) -> ApModel:
+def bootup_set_boot_openwrt(ser: SerialPort, cancel: Event, dryrun: bool = False) -> ApModel:
+    """Read U-Boot env via `printenv`, set `boot_openwrt`/`bootcmd` if needed,
+    persist with `saveenv`. Detects model from `printenv` output."""
     ser.write(b"printenv\n")
-    time.sleep(1)
-    printenv_return = ser.read(ser.in_waiting).decode("ascii")
-    log_serial(printenv_return)
+    # Read printenv output until the U-Boot prompt (no trailing newline) closes
+    # the response. Use read_until_prompt because the prompt has no \r\n.
+    _matched_prompt, printenv_return = read_until_prompt(
+        ser,
+        prompts=UBOOT_PROMPTS,
+        cancel=cancel,
+        timeout=10,
+        waiting_for="the U-Boot prompt after printenv",
+    )
     model = get_model_from_printenv(printenv_return)
 
     if "boot_openwrt" in printenv_return:
