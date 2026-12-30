@@ -107,3 +107,16 @@ def test_ap3935_bootm_sequence():
         (b"bootm prep\n", 0.1),
         (b"bootm go\n", 0.1),
     )
+
+
+@pytest.mark.parametrize(
+    "name,expected_seconds",
+    [
+        ("AP3710", 2.0),
+        ("AP3715", 6.0),  # SPI flash on AP3715 is considerably slower
+        ("AP3825", 2.0),
+        ("AP3935", 2.0),
+    ],
+)
+def test_saveenv_wait_seconds(name, expected_seconds):
+    assert _by_name(name).saveenv_wait_seconds == expected_seconds

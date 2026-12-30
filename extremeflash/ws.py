@@ -84,10 +84,7 @@ def bootup_set_boot_openwrt(ser: serial.Serial, dryrun: bool = False) -> ApModel
         return model
 
     ser.write(b"saveenv\n")
-    if model.name == "AP3715":
-        time.sleep(6)  # AP3715i has a considerably longer savetime in comparison to others
-    else:
-        time.sleep(2)
+    time.sleep(model.saveenv_wait_seconds)
 
     saveenv_return = ser.read(ser.in_waiting).decode("ascii")
     debug_serial(saveenv_return)

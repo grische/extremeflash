@@ -2,7 +2,8 @@
 
 Each `ApModel` records the U-Boot quirks for one Extreme Networks / Enterasys access
 point family: how the OpenWRT boot env-var is constructed, what RAM address to load
-the initramfs into via TFTP, and the post-load `bootm` step sequence.
+the initramfs into via TFTP, the post-load `bootm` step sequence, and how long
+`saveenv` takes on that flash type.
 
 Detection:
   - `get_model_from_printenv(printenv)` matches against the U-Boot `MODEL=...`
@@ -10,6 +11,9 @@ Detection:
     AP3715, AP3825, AP3935) is accepted. This covers AP3935i, AP3935i-FCC,
     AP3935i-IL, AP3935i-ROW etc., but also variants that are unknown to this
     project. No supported name is a prefix of another one, so at most one matches.
+
+Adding a new model: define one new ApModel record below and add it to the
+SUPPORTED_MODELS tuple. No other module needs to change.
 """
 
 import logging
@@ -25,6 +29,7 @@ class ApModel:
     boot_openwrt_params: bytes
     tftp_load_address: bytes
     bootm_sequence: tuple[tuple[bytes, float], ...]  # (cmd_with_newline, sleep_after)
+    saveenv_wait_seconds: float
 
 
 _AP3710 = ApModel(
@@ -33,6 +38,7 @@ _AP3710 = ApModel(
     tftp_load_address=b"0x1000000",
     # See https://git.openwrt.org/?p=openwrt/openwrt.git;a=commit;h=765f66810a3324cc35fa6471ee8eeee335ba8c2b
     bootm_sequence=((b"bootm\n", 0.1),),
+    saveenv_wait_seconds=2.0,
 )
 
 _AP3715 = ApModel(
@@ -41,6 +47,7 @@ _AP3715 = ApModel(
     # Same RAM address that boot_openwrt_params copies the SPI flash contents to.
     tftp_load_address=b"0x2000000",
     bootm_sequence=((b"bootm\n", 0.1),),
+    saveenv_wait_seconds=6.0,  # AP3715 SPI flash is considerably slower
 )
 
 _AP3825 = ApModel(
@@ -74,6 +81,7 @@ _AP3825 = ApModel(
         (b"bootm prep\n", 0.1),
         (b"bootm go\n", 0.1),
     ),
+    saveenv_wait_seconds=2.0,
 )
 
 _AP3935 = ApModel(
@@ -88,6 +96,7 @@ _AP3935 = ApModel(
         (b"bootm prep\n", 0.1),
         (b"bootm go\n", 0.1),
     ),
+    saveenv_wait_seconds=2.0,
 )
 
 
