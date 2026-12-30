@@ -33,12 +33,11 @@ version should be installed on the router.
 
 1. Make sure that the serial cable is connected to the access point, but it is not powered on yet
 
-1. Run the tool
+1. Run the tool. The access point model is detected automatically.
     * let it autodetect the serial port:
 
        ```commandline
        extremeflash --local-ip 192.168.1.70/24 \
-       --model AP3710 \
        -i ~/Downloads/openwrt-23.05.0-mpc85xx-p1020-enterasys_ws-ap3710i-initramfs-kernel.bin \
        -j ~/Downloads/openwrt-22.03.3-mpc85xx-p1020-enterasys_ws-ap3710i-squashfs-sysupgrade.bin
        ```
@@ -47,7 +46,6 @@ version should be installed on the router.
 
        ```commandline
        extremeflash  --port /dev/ttyUSB0 --local-ip 192.168.1.70/24 \
-       --model AP3710 \
        -i ~/Downloads/openwrt-23.05.0-mpc85xx-p1020-enterasys_ws-ap3710i-initramfs-kernel.bin \
        -j ~/Downloads/openwrt-22.03.3-mpc85xx-p1020-enterasys_ws-ap3710i-squashfs-sysupgrade.bin
        ```

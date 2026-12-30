@@ -15,7 +15,6 @@ import serial
 
 from .exceptions import ConfigError, FlashError
 from .flash_session import FlashSession
-from .models import SUPPORTED_MODELS
 from .serial_console import BAUDRATE
 
 logger = logging.getLogger(__name__)
@@ -102,14 +101,14 @@ def _create_parser() -> argparse.ArgumentParser:
         help="The (temporary) IP of the access point to communicate with. Defaults to broadcast ip-1.",
         required=False,
     )
+    # Existing scripts still pass this option. argparse only supports `deprecated=True` in
+    # Python 3.13 and later, so main() logs the warning.
     parser.add_argument(
         "-m",
         "--model",
         action="store",
         type=str,
-        choices=[model.name for model in SUPPORTED_MODELS],
-        default="AP3710",
-        help="The model of the Extreme Networks or Enterasys access point that should be flashed.",
+        help="Deprecated: this option has no effect, because the model is detected automatically",
         required=False,
     )
 
@@ -131,6 +130,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     """
     args = _create_parser().parse_args(argv)
     _configure_logging(args.verbose)
+    if args.model is not None:
+        logger.warning(
+            "The option -m/--model is deprecated and will be removed in a future release. "
+            "It has no effect, because the model is detected automatically."
+        )
 
     try:
         session = FlashSession(

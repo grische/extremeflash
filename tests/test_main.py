@@ -70,6 +70,23 @@ def test_find_serial_port_raises_config_error_if_no_port_exists(monkeypatch):
     assert probed_ports == ["/dev/ttyUSB1", "/dev/ttyUSB0", "COM4", "COM3", "COM2", "COM1"]
 
 
+@pytest.mark.parametrize("option", [["-m", "AP3825"], ["--model", "AP3710"], ["--model=AP3935"], []])
+def test_model_option_is_deprecated_and_has_no_effect(session_class, caplog, option):
+    """Releases up to 0.6.0 had this option, so existing scripts still pass it."""
+    assert cli.main([*ARGUMENTS, *option]) == 0
+    session_class.assert_called_once_with(
+        "/dev/fakeserial",
+        "initramfs.bin",
+        "sysupgrade.bin",
+        ipaddress.ip_interface("192.168.1.70/24"),
+        None,
+        dryrun=False,
+    )
+    warnings = [record.getMessage() for record in caplog.records if record.levelno == logging.WARNING]
+    assert len(warnings) == (1 if option else 0)
+    assert all("-m/--model is deprecated" in warning for warning in warnings)
+
+
 @pytest.mark.parametrize(
     "arguments", [[*ARGUMENTS, "--dryrun"], [*SHORT_ARGUMENTS, "-d"]], ids=["long options", "short options"]
 )
