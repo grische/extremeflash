@@ -21,6 +21,10 @@ class UnsupportedModelError(FlashError):
     """The U-Boot environment names an unknown access point model or none at all."""
 
 
+class SerialTimeoutError(FlashError, TimeoutError):
+    """The expected output did not arrive on the serial console in time."""
+
+
 class UBootError(FlashError):
     """A U-Boot step failed, for example `saveenv` or booting the initramfs."""
 
