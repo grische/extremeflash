@@ -37,7 +37,6 @@ from .serial_console import (
     decode_serial,
     log_serial,
     read_until,
-    readline_from_serial,
     write_to_serial,
 )
 
@@ -381,15 +380,34 @@ def boot_set_ips(ser: SerialPort, new_ap_ip: IPInterface) -> None:
 
 
 def keep_logging_until_reboot(ser: SerialPort, cancel: Event):
-    while True:
-        if cancel.is_set():
-            raise OperationCancelled("cancel set before the reboot")
-        if ser.in_waiting > 5:
-            line = readline_from_serial(ser)
-            if "Upgrade completed" in line:
-                logger.info("Flashing successful.")
-            elif "reboot: Restarting system" in line:
-                logger.info("Reboot detected. Stopping serial connection.")
-                break
+    """Watch for sysupgrade completion and the eventual reboot.
 
-        time.sleep(0.05)
+    `Upgrade completed` is logged on first sighting; the loop terminates only
+    on `reboot: Restarting system`.
+
+    Timeout: 900 s until `Upgrade completed` appears, and another 900 s until the reboot.
+    This step starts when the SSH thread is told to connect. The first period therefore
+    contains the SSH connection, the upload of the image and the sysupgrade. An AP3825i needs
+    93 s for it. The limit is much longer, because other models can have a slower flash, and
+    a user who sees an error might power off the access point while it writes its flash.
+    """
+    while True:
+        key, _line = read_until(
+            ser,
+            predicates={
+                "upgrade_done": lambda line: "Upgrade completed" in line,
+                "rebooting": lambda line: "reboot: Restarting system" in line,
+            },
+            cancel=cancel,
+            timeout=900,
+            waiting_for=(
+                "sysupgrade to finish and the access point to reboot "
+                "(do not power off the access point, because it may still be writing its flash)"
+            ),
+        )
+        if key == "upgrade_done":
+            logger.info("Flashing successful.")
+            continue
+        # key == "rebooting"
+        logger.info("Reboot detected. Stopping serial connection.")
+        break

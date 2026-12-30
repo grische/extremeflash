@@ -119,9 +119,3 @@ def write_to_serial(ser: SerialPort, text: bytes, sleep: float = 0) -> str:
     return_string = decode_serial(ser.readline())
     log_serial(return_string)
     return return_string
-
-
-def readline_from_serial(ser: SerialPort) -> str:
-    line = decode_serial(ser.readline())
-    log_serial(line)
-    return line

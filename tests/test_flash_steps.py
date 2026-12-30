@@ -18,6 +18,7 @@ from extremeflash.flash_steps import (
     boot_wait_for_brlan,
     bootup_interrupt,
     bootup_login,
+    keep_logging_until_reboot,
     wait_for_ramboot,
 )
 from extremeflash.models import SUPPORTED_MODELS
@@ -335,3 +336,19 @@ def test_boot_wait_for_brlan_ends_on_cancel_while_the_link_settles(events):
     ser.inject(b"last line\r\n")
     with pytest.raises(OperationCancelled):
         boot_wait_for_brlan(ser, cancel)
+
+
+def test_keep_logging_until_reboot_continues_after_the_upgrade(events):
+    ser = RecordingSerial(
+        events, [b"Upgrade completed\r\n", b"Rebooting system...\r\n", b"reboot: Restarting system\r\n"]
+    )
+    keep_logging_until_reboot(ser, threading.Event())
+    assert ser.in_waiting == 0, "the step must not end before the reboot"
+    assert events == []
+
+
+def test_keep_logging_until_reboot_does_not_report_a_failed_upgrade_as_successful(events, caplog):
+    caplog.set_level(logging.INFO)
+    ser = RecordingSerial(events, [b"Upgrade failed\r\n", b"reboot: Restarting system\r\n"])
+    keep_logging_until_reboot(ser, threading.Event())
+    assert "Flashing successful." not in caplog.text
