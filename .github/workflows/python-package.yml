@@ -43,19 +43,19 @@ jobs:
 
       - name: Lint with pylint
         run: |
-          pylint .
+          pylint extremeflash
 
       - name: Lint with mypy
         run: |
-          mypy .
+          mypy extremeflash
 
       - name: Lint with ruff
         run: |
-          ruff check .
+          ruff check extremeflash
 
       - name: Check formatting with ruff
         run: |
-          ruff format --check .
+          ruff format --check extremeflash
 
   test_deploy:
     runs-on: ubuntu-latest
