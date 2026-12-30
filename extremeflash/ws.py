@@ -65,8 +65,8 @@ def get_model_name_from_printenv(printenv: str):
     model = None
 
     for model_to_check in SUPPORTED_MODELS:
-        # check if name of model is substring of the model name with suffix
-        if model_to_check in full_model_name:
+        # check if the model name starts with the name of a supported model
+        if full_model_name.startswith(model_to_check):
             # AP3935i exists with postfixes: -FCC, -IL und -ROW
             # see https://github.com/grische/extremeflash/pull/56/files#r2118170572
             model = model_to_check

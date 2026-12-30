@@ -30,7 +30,8 @@ def test_missing_model_raises():
         get_model_name_from_printenv("foo=bar\r\nbaz=qux\r\n")
 
 
-def test_unknown_model_raises():
-    model_name = "AP9999z"
+@pytest.mark.parametrize("model_name", ["AP9999z", "XAP3710"])
+def test_unknown_model_raises(model_name):
+    """A supported name only counts at the start of the model name."""
     with pytest.raises(RuntimeWarning, match=f"Unexpected Model {model_name}"):
         get_model_name_from_printenv(_printenv(model_name))
