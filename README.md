@@ -93,3 +93,17 @@ poetry run ruff format --check extremeflash tests
 ```
 
 The tests need neither an access point nor root permissions.
+
+### Code layout
+
+The modules in `extremeflash/`, ordered so that each one only imports modules listed above it:
+
+* `exceptions.py`: the exceptions. `FlashError` is the base class of all failures that are reported to the user.
+* `ip_planning.py`: derives the IP addresses of the access point and the local machine from the arguments.
+* `serial_console.py`: reads from and writes to the serial console.
+* `models.py`: the supported access point models and their U-Boot commands. New models are added here.
+* `flash_steps.py`: the steps of the serial conversation, from interrupting U-Boot to the final reboot.
+* `ssh_flasher.py`: uploads the sysupgrade image over SSH and runs `sysupgrade`.
+* `tftp_server.py`: serves the initramfs image to U-Boot.
+* `flash_session.py`: runs one flash. Coordinates the serial thread, the SSH thread and the TFTP server.
+* `__main__.py`: the command line interface with argument parsing and exit codes.
