@@ -16,7 +16,9 @@ import logging
 import os
 import pathlib
 import threading
-from typing import Optional, Union
+from collections.abc import Callable
+from contextlib import AbstractContextManager
+from typing import Optional, Protocol, Union
 
 import serial
 
@@ -32,13 +34,36 @@ from .flash_steps import (
     wait_for_ramboot,
 )
 from .ip_planning import IPInterface, setting_up_ips
-from .serial_console import BAUDRATE
+from .serial_console import BAUDRATE, SerialPort
 from .ssh_flasher import run_ssh_flash
 from .tftp_server import TftpServer
 
 logger = logging.getLogger(__name__)
 
 StrPath = Union[str, os.PathLike[str]]
+
+# Takes the name of the serial port.
+SerialFactory = Callable[[str], AbstractContextManager[SerialPort]]
+# Takes the path of the initramfs image and the IP address to listen on.
+TftpServerFactory = Callable[[pathlib.Path, str], AbstractContextManager[object]]
+
+
+class SshFlash(Protocol):  # pylint: disable=too-few-public-methods
+    """The signature of `run_ssh_flash`."""
+
+    def __call__(
+        self,
+        firmware_path: str,
+        ap_ip: str,
+        *,
+        ready: threading.Event,
+        abort: threading.Event,
+        dryrun: bool,
+    ) -> None: ...
+
+
+def _open_serial_port(port: str) -> AbstractContextManager[SerialPort]:
+    return serial.Serial(port=port, baudrate=BAUDRATE, timeout=30)
 
 
 class FlashSession:
@@ -53,12 +78,25 @@ class FlashSession:
         ap_ip: Optional[Union[str, IPInterface]] = None,
         *,
         dryrun: bool = False,
+        serial_factory: Optional[SerialFactory] = None,
+        tftp_server_factory: Optional[TftpServerFactory] = None,
+        ssh_flash: Optional[SshFlash] = None,
     ):
-        """Prepare a flash run without any network or serial access."""
+        """Prepare a flash run without any network or serial access.
+
+        `serial_factory`, `tftp_server_factory` and `ssh_flash` replace the connections
+        to the outside world, for example in tests. None selects the real implementation.
+        """
         self.serial_port = serial_port
         self.initramfs_path = pathlib.Path(initramfs_path)
         self.sysupgrade_path = pathlib.Path(sysupgrade_path)
         self.dryrun = dryrun
+
+        self._serial_factory: SerialFactory = _open_serial_port if serial_factory is None else serial_factory
+        self._tftp_server_factory: TftpServerFactory = (
+            TftpServer if tftp_server_factory is None else tftp_server_factory
+        )
+        self._ssh_flash: SshFlash = run_ssh_flash if ssh_flash is None else ssh_flash
 
         # IP plan computed eagerly so misconfigurations surface before any thread starts.
         self.ap_ip_interface, self.local_ip_interface = setting_up_ips(local_ip, ap_ip)
@@ -79,7 +117,7 @@ class FlashSession:
         self.cancel_ssh()
 
     def _run_ssh(self) -> None:
-        run_ssh_flash(
+        self._ssh_flash(
             str(self.sysupgrade_path),
             str(self.ap_ip_interface.ip),
             ready=self.ssh_ready,
@@ -90,7 +128,7 @@ class FlashSession:
     def _run_serial(self) -> None:
         # The serial port is opened inside the worker thread so that its lifetime
         # matches the thread's.
-        with serial.Serial(port=self.serial_port, baudrate=BAUDRATE, timeout=30) as ser:
+        with self._serial_factory(self.serial_port) as ser:
             logger.info(f"Connected to serial port {self.serial_port}")
 
             bootup_interrupt(ser, self.cancel)
@@ -111,7 +149,7 @@ class FlashSession:
         serial_thread = threading.Thread(target=self._run_serial, name="serial", daemon=True)
         ssh_thread = threading.Thread(target=self._run_ssh, name="ssh")
 
-        with TftpServer(self.initramfs_path, str(self.local_ip_interface.ip)):
+        with self._tftp_server_factory(self.initramfs_path, str(self.local_ip_interface.ip)):
             try:
                 serial_thread.start()
                 ssh_thread.start()
