@@ -25,5 +25,9 @@ class UBootError(FlashError):
     """A U-Boot step failed, for example `saveenv` or booting the initramfs."""
 
 
+class TftpServerError(FlashError):
+    """The TFTP server could not be started."""
+
+
 class OperationCancelled(Exception):
     """A step or the SSH flash stopped because the event that cancels it was set."""
