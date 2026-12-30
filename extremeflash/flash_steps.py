@@ -37,6 +37,7 @@ from .serial_console import (
     decode_serial,
     log_serial,
     read_until,
+    read_until_prompt,
     write_to_serial,
 )
 
@@ -45,6 +46,10 @@ logger = logging.getLogger(__name__)
 # Factory default credentials of the U-Boot shell.
 UBOOT_USER = "admin"
 UBOOT_PASSWORD = "new2day"
+
+# The end of the prompt of the OpenWrt shell. The shell starts in the home directory or, in
+# OpenWrt 22.03, in the root directory. The part before that contains the host name.
+OPENWRT_PROMPTS = (":~# ", ":/# ")
 
 # IP address that a freshly booted OpenWrt configures on br-lan.
 OPENWRT_DEFAULT_IP = "192.168.1.1"
@@ -369,16 +374,41 @@ def _link_stays_up(ser: SerialPort, cancel: Event, port: str) -> bool:
     return False
 
 
-def boot_set_ips(ser: SerialPort, new_ap_ip: IPInterface) -> None:
+def boot_set_ips(ser: SerialPort, new_ap_ip: IPInterface, cancel: Event) -> None:
+    """Open the OpenWrt shell and replace the default IP address of br-lan with `new_ap_ip`.
+
+    The shell only starts after the first newline, and input that arrives before it is ready can
+    be lost. Each command is therefore sent after the prompt has appeared.
+    """
     logger.info(f"Setting new AP ip to {new_ap_ip}")
     ip_str = new_ap_ip.with_prefixlen.encode("ascii")
 
-    write_to_serial(ser, b"\n")  # login
-    # remove default IP to avoid collisions
-    write_to_serial(ser, b"ip address del " + OPENWRT_DEFAULT_IP.encode("ascii") + b" dev br-lan\n")
-    write_to_serial(ser, b"ip address add " + ip_str + b" dev br-lan\n")
-    write_to_serial(ser, b"ip -4 address show\n")
+    ser.write(b"\n")  # login
+    # On an AP3825i, the prompt appeared at most 0.8 s after the newline.
+    _wait_for_openwrt_prompt(ser, cancel, timeout=10)
+    for command in (
+        # remove default IP to avoid collisions
+        b"ip address del " + OPENWRT_DEFAULT_IP.encode("ascii") + b" dev br-lan\n",
+        b"ip address add " + ip_str + b" dev br-lan\n",
+        b"ip -4 address show\n",
+    ):
+        ser.write(command)
+        _wait_for_openwrt_prompt(ser, cancel, timeout=2)
     time.sleep(0.5)
+
+
+def _wait_for_openwrt_prompt(ser: SerialPort, cancel: Event, timeout: float) -> None:
+    """Wait for the prompt of the OpenWrt shell. Continue without it after `timeout` seconds.
+
+    A missing prompt is not an error, because the commands can still work, for example if the
+    initramfs uses a different prompt or if a kernel message was printed in the middle of it.
+    """
+    try:
+        read_until_prompt(
+            ser, prompts=OPENWRT_PROMPTS, cancel=cancel, timeout=timeout, waiting_for="the prompt of the OpenWrt shell"
+        )
+    except SerialTimeoutError as exc:
+        logger.warning(f"{exc}. Continuing without it.")
 
 
 def keep_logging_until_reboot(ser: SerialPort, cancel: Event):

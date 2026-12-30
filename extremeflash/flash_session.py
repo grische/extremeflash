@@ -198,7 +198,7 @@ class FlashSession:
             )
             wait_for_ramboot(ser, self.cancel)
             boot_wait_for_brlan(ser, self.cancel)
-            boot_set_ips(ser, self.ap_ip_interface)
+            boot_set_ips(ser, self.ap_ip_interface, self.cancel)
             self.ssh_ready.set()
             keep_logging_until_reboot(ser, self.cancel)
 

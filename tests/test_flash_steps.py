@@ -14,6 +14,7 @@ import pytest
 
 from extremeflash.exceptions import OperationCancelled, SerialTimeoutError, UBootError
 from extremeflash.flash_steps import (
+    boot_set_ips,
     boot_via_tftp,
     boot_wait_for_brlan,
     bootup_interrupt,
@@ -124,6 +125,10 @@ def _boot_via_tftp(ser, model, cancel=None):
         model,
         cancel or threading.Event(),
     )
+
+
+def _boot_set_ips(ser, cancel=None):
+    boot_set_ips(ser, ipaddress.ip_interface("192.168.1.254/24"), cancel or threading.Event())
 
 
 def _tftpboot_command(model):
@@ -352,3 +357,76 @@ def test_keep_logging_until_reboot_does_not_report_a_failed_upgrade_as_successfu
     ser = RecordingSerial(events, [b"Upgrade failed\r\n", b"reboot: Restarting system\r\n"])
     keep_logging_until_reboot(ser, threading.Event())
     assert "Flashing successful." not in caplog.text
+
+
+SET_IP_COMMANDS = [
+    b"ip address del 192.168.1.1 dev br-lan\n",
+    b"ip address add 192.168.1.254/24 dev br-lan\n",
+    b"ip -4 address show\n",
+]
+
+
+class OpenWrtConsole(FakeSerial):
+    """OpenWrt console whose shell starts `startup` seconds after the first newline.
+
+    Input that arrives before that is lost. `prompt` is printed after the start and after each
+    command. `commands` contains the input that has reached the shell.
+    """
+
+    def __init__(self, startup, prompt):
+        super().__init__(timeout=1)
+        self._startup = startup
+        self._prompt = prompt
+        self._ready_at = None
+        self._has_started = False
+        self.commands = []
+
+    def _start_shell(self):
+        if not self._has_started and self._ready_at is not None and time.monotonic() >= self._ready_at:
+            self._has_started = True
+            self.inject(b"BusyBox v1.37.0 built-in shell (ash)\r\n\r\n" + self._prompt)
+
+    def _available(self):
+        self._start_shell()
+        return super()._available()
+
+    def write(self, b):
+        self._start_shell()
+        if self._has_started:
+            self.commands.append(b)
+            self.inject(b.replace(b"\n", b"\r\n") + self._prompt)
+        elif self._ready_at is None:
+            self._ready_at = time.monotonic() + self._startup
+        return super().write(b)
+
+
+@pytest.mark.parametrize(
+    "prompt",
+    [b"root@OpenWrt:~# ", b"root@OpenWrt:/# ", b"root@ap-kitchen:~# "],
+    ids=["OpenWrt 25.12", "OpenWrt 22.03", "other host name"],
+)
+def test_boot_set_ips_replaces_default_ip(events, prompt):
+    commands = [b"\n", *SET_IP_COMMANDS]
+    ser = RecordingSerial(events, responses={command: b"output\r\n" + prompt for command in commands})
+    _boot_set_ips(ser)
+    assert events == [*(("write", command) for command in commands), ("sleep", 0.5)]
+
+
+def test_boot_set_ips_waits_until_the_shell_has_started(virtual_time, caplog):
+    """The shell of an AP3825i received only "1.1 dev br-lan" of a command that was sent too early."""
+    ser = OpenWrtConsole(startup=0.72, prompt=b"root@OpenWrt:~# ")
+    _boot_set_ips(ser)
+    assert ser.commands == SET_IP_COMMANDS
+    assert time.monotonic() < 2, "the step must continue as soon as the prompt appears"
+    assert caplog.messages == []
+
+
+def test_boot_set_ips_continues_without_a_known_prompt(virtual_time, caplog):
+    ser = OpenWrtConsole(startup=0.72, prompt=b"custom> ")
+    _boot_set_ips(ser)
+    assert ser.commands == SET_IP_COMMANDS
+    assert time.monotonic() == pytest.approx(10 + 3 * 2 + 0.5, abs=0.3)
+    assert caplog.messages[0] == (
+        "Timed out after 10 s while waiting for the prompt of the OpenWrt shell. Continuing without it."
+    )
+    assert [record.levelno for record in caplog.records] == [logging.WARNING] * 4
