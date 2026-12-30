@@ -127,6 +127,14 @@ def test_flash_error_returns_1_and_logs_the_message(session_class, caplog):
     assert "Traceback" not in caplog.text
 
 
+def test_verbose_shows_where_a_flash_error_was_raised(session_class, caplog):
+    caplog.set_level(logging.DEBUG)
+    session_class.return_value.run.side_effect = SshFlashError("SSH login failed")
+    assert cli.main([*ARGUMENTS, "--verbose"]) == 1
+    assert error_messages(caplog) == ["SSH login failed"]
+    assert "Traceback" in caplog.text
+
+
 @pytest.mark.parametrize(
     "options,root_level,paramiko_level",
     [

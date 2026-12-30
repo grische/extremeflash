@@ -151,6 +151,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         session.run()
     except FlashError as exc:
         logger.error(str(exc))
+        logger.debug("The error was raised here:", exc_info=True)
         return 1
     except KeyboardInterrupt:
         logger.warning("Aborted by the user")
