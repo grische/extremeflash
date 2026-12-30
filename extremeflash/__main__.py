@@ -9,6 +9,8 @@ import serial
 from .flash_session import main
 from .models import SUPPORTED_MODELS
 
+logger = logging.getLogger(__name__)
+
 
 def test_serial_port(potential_serial_port):
     # Use `with` so the probe-open closes its file descriptor immediately.
@@ -34,7 +36,7 @@ def find_serial_port():
             if "FileNotFoundError" in str(e) or "No such file or directory" in str(  # Windows
                 e
             ):  # Linux: [Errno 2] No such file or directory: "/dev/tty.."
-                logging.debug(f"Failed to access {potential_serial_port}.")
+                logger.debug(f"Failed to access {potential_serial_port}.")
                 continue
             raise
     raise RuntimeError(f"No valid accessible port found in {common_serial_ports}")

@@ -21,7 +21,7 @@ def test_setting_up_ips_ipv4_no_prefix_assumes_24(caplog):
     assert local.network.prefixlen == 24
     assert ap.ip == ipaddress.IPv4Address("192.168.1.254")
     message = "Received too small network prefix 32 for 192.168.1.70/32. Assuming 192.168.1.70/24."
-    assert caplog.record_tuples == [("root", logging.WARNING, message)]
+    assert caplog.record_tuples == [("extremeflash.ip_planning", logging.WARNING, message)]
 
 
 def test_setting_up_ips_ipv6_no_prefix_assumes_64():

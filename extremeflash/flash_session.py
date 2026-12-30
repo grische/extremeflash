@@ -24,6 +24,8 @@ from .ip_planning import setting_up_ips
 from .ssh_flasher import start_ssh
 from .tftp_server import TftpServer
 
+logger = logging.getLogger(__name__)
+
 
 def start_tftp_boot_via_serial(
     name: str,
@@ -33,7 +35,7 @@ def start_tftp_boot_via_serial(
     dryrun: bool = False,
 ):
     with serial.Serial(port=name, baudrate=115200, timeout=30) as ser:
-        logging.info(f"Starting to connect to serial port {ser.name}")
+        logger.info(f"Starting to connect to serial port {ser.name}")
         event_keep_serial_active.set()
 
         bootup_interrupt(ser)
@@ -72,23 +74,23 @@ def main(
             daemon=True,
         )
         ssh_thread = Thread(target=start_ssh, args=[sysupgrade_path, str(ap_ip_interface.ip), dryrun])
-        logging.debug("Starting serial thread")
+        logger.debug("Starting serial thread")
         serial_thread.start()
-        logging.debug("Starting ssh thread")
+        logger.debug("Starting ssh thread")
         ssh_thread.start()
 
-        logging.debug("Waiting for ssh thread")
+        logger.debug("Waiting for ssh thread")
         # Strange workaround to allow ctrl+c or system stop events during a join()
         while ssh_thread.is_alive():
             ssh_thread.join(5)  # wait for SSH to conclude its actions
 
-        logging.debug("Waiting for serial thread")
+        logger.debug("Waiting for serial thread")
         # Strange workaround to allow ctrl+c or system stop events during a join()
         while serial_thread.is_alive():
             serial_thread.join(5)
 
-        logging.info("All steps finished. Give the AP some time to reboot and then access it on http://192.168.1.1")
+        logger.info("All steps finished. Give the AP some time to reboot and then access it on http://192.168.1.1")
     except (KeyboardInterrupt, SystemExit, SystemError):
-        logging.warning("Aborting main process")
+        logger.warning("Aborting main process")
     finally:
         post_cleanup(tftp_server, ssh_thread, serial_thread)

@@ -10,6 +10,8 @@ from threading import Thread
 
 import tftpy
 
+logger = logging.getLogger(__name__)
+
 
 class TftpServer:
     """Class handling the tftp server"""
@@ -25,9 +27,9 @@ class TftpServer:
         copyfile(self.filepath, os.path.join(self.tmpdir.name, self.filepath.name))
 
     def start(self) -> tftpy.TftpServer:
-        logging.info(f"Starting tftp server on {self.listenip}:{self.port} from {self.tmpdir}")
+        logger.info(f"Starting tftp server on {self.listenip}:{self.port} from {self.tmpdir}")
 
-        logging.debug(f"Files in ${self.tmpdir}: {listdir(self.tmpdir.name)}")
+        logger.debug(f"Files in ${self.tmpdir}: {listdir(self.tmpdir.name)}")
         self.tftp_thread.start()
         return self.tftp_thread
 

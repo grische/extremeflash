@@ -5,9 +5,11 @@ import time
 
 import serial
 
+logger = logging.getLogger(__name__)
+
 
 def debug_serial(string: str):
-    logging.debug(string.rstrip())
+    logger.debug(string.rstrip())
 
 
 def write_to_serial(ser: serial.Serial, text: bytes, sleep: float = 0) -> str:

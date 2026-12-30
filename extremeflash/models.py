@@ -20,6 +20,8 @@ import logging
 import re
 from dataclasses import dataclass
 
+logger = logging.getLogger(__name__)
+
 
 @dataclass(frozen=True)
 class ApModel:
@@ -114,11 +116,11 @@ def get_model_from_printenv(printenv: str) -> ApModel:
     if model_match is None:
         raise RuntimeWarning("no MODEL name found in printenv")
     full_model_name = model_match.group(1)
-    logging.info("full model name is: %s", full_model_name)
+    logger.info("full model name is: %s", full_model_name)
 
     for model in SUPPORTED_MODELS:
         if full_model_name.startswith(model.name):
-            logging.debug("model found: %s", model.name)
+            logger.debug("model found: %s", model.name)
             return model
 
     raise RuntimeWarning(f"Unexpected Model {full_model_name} found. Aborting to not harm device.")

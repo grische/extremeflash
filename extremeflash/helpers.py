@@ -19,6 +19,8 @@
 import logging
 from threading import Event
 
+logger = logging.getLogger(__name__)
+
 DRYRUN = False
 #
 #  What this tool actually does
@@ -50,13 +52,13 @@ event_ssh_ready = Event()
 
 def post_cleanup(tftp_server, ssh_thread, serial_thread):
     if ssh_thread and ssh_thread.is_alive():
-        logging.info("Stopping SSH thread")
+        logger.info("Stopping SSH thread")
         event_abort_ssh.set()
         event_ssh_ready.set()
     if serial_thread and serial_thread.is_alive():
-        logging.info("Stopping Serial thread")
+        logger.info("Stopping Serial thread")
         event_keep_serial_active.clear()
 
     if tftp_server and tftp_server.is_alive():
-        logging.debug("Stopping TFTP server.")
+        logger.debug("Stopping TFTP server.")
         tftp_server.stop()  # set now=True to force shutdown

@@ -4,6 +4,8 @@ import ipaddress
 import logging
 from typing import Optional, Union
 
+logger = logging.getLogger(__name__)
+
 
 def setting_up_ips(local_ip: str, ap_ip_str: Optional[str] = None):
     # IP management
@@ -38,7 +40,7 @@ def ip_address_fix_prefix(
         else:
             raise ValueError(f"Invalid IP interface received {type(ip_interface)}")
 
-        logging.warning(
+        logger.warning(
             "Received too small network prefix %s for %s. Assuming %s/%s.",
             ip_interface.network.prefixlen,
             ip_interface,

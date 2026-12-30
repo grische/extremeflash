@@ -34,6 +34,8 @@ from .helpers import event_keep_serial_active
 from .models import ApModel, get_model_from_printenv
 from .serial_console import debug_serial, readline_from_serial, write_to_serial
 
+logger = logging.getLogger(__name__)
+
 
 def bootup_interrupt(ser: serial.Serial):
     bootlog_buffer = ""
@@ -46,7 +48,7 @@ def bootup_interrupt(ser: serial.Serial):
         try:
             new_data = ser.read(ser.in_waiting).decode("ascii")
         except UnicodeDecodeError as e:
-            logging.warning(f"Failed to decode serial data: {e}")
+            logger.warning(f"Failed to decode serial data: {e}")
             new_data = str(ser.read(ser.in_waiting))
         bootlog_buffer += new_data
 
@@ -59,7 +61,7 @@ def bootup_interrupt(ser: serial.Serial):
         if "Hit 'd' for diagnostics" in bootlog_buffer:
             text = b"x"  # send interrupt key
             debug_serial(bootlog_buffer)  # print remaining debug buffer
-            logging.info(f"Sending interrupt key {text.decode()} to enter Boot prompt.")
+            logger.info(f"Sending interrupt key {text.decode()} to enter Boot prompt.")
             time.sleep(0.5)  # sleep 500ms
             ser.write(text)
             break
@@ -71,13 +73,13 @@ def bootup_login(ser: serial.Serial):
 
         if "[30s timeout]" in line:
             time.sleep(0.1)
-            logging.info("Attempting to log in.")
+            logger.info("Attempting to log in.")
             ser.write(b"admin\n")
             time.sleep(0.1)
             ser.write(b"new2day\n")
         elif "password: new2day" in line:
             time.sleep(0.1)  # sleep 500ms
-            logging.info("Checking if login was successful.")
+            logger.info("Checking if login was successful.")
             break
 
         time.sleep(0.01)
@@ -99,7 +101,7 @@ def bootup_login_verification(ser: serial.Serial):
             debug_serial(chars)
 
             if prompt_string in chars or prompt_string_backup in chars:
-                logging.info("U-Boot login successful!")
+                logger.info("U-Boot login successful!")
                 break
 
             raise RuntimeError("U-Boot login failed :((")
@@ -115,21 +117,21 @@ def bootup_set_boot_openwrt(ser: serial.Serial, dryrun: bool = False) -> ApModel
     model = get_model_from_printenv(printenv_return)
 
     if "boot_openwrt" in printenv_return:
-        logging.debug("Found existing U-Boot boot_openwrt parameter. Verifying.")
+        logger.debug("Found existing U-Boot boot_openwrt parameter. Verifying.")
         existing_boot_openwrt_params = re.search(r"boot_openwrt=(.*)\r\n", printenv_return)
         if not existing_boot_openwrt_params:
             raise RuntimeError("Unable to parse detected boot_openwrt paramter")
 
         if model.boot_openwrt_params.decode("ascii") != existing_boot_openwrt_params.group(1):
             # Some AP3825i had wrong and/or outdated boot_openwrt parameters in the past.
-            logging.warning(f"Overwriting unexpected param for 'boot_openwrt': {existing_boot_openwrt_params.group(0)}")
+            logger.warning(f"Overwriting unexpected param for 'boot_openwrt': {existing_boot_openwrt_params.group(0)}")
         else:
             # do not set anything if we found boot_openwrt
             # TODO: should we check if bootcmd is also set correctly?
-            logging.debug("Existing U-Boot boot_openwrt parameter looks good.")
+            logger.debug("Existing U-Boot boot_openwrt parameter looks good.")
             return model
     else:
-        logging.info("Did not find boot_openwrt in U-Boot parameters. Setting it.")
+        logger.info("Did not find boot_openwrt in U-Boot parameters. Setting it.")
 
     write_to_serial(ser, b'setenv boot_openwrt "' + model.boot_openwrt_params + b'"\n')
     time.sleep(0.5)
@@ -138,7 +140,7 @@ def bootup_set_boot_openwrt(ser: serial.Serial, dryrun: bool = False) -> ApModel
     time.sleep(0.5)
 
     if dryrun:
-        logging.info("dryrun: Skipping saveenv")
+        logger.info("dryrun: Skipping saveenv")
         return model
 
     ser.write(b"saveenv\n")
@@ -174,7 +176,7 @@ def boot_via_tftp(
     write_to_serial(ser, b"setenv netmask " + new_ap_netmask_str + b"\n")
     write_to_serial(ser, b"setenv serverip " + tftp_ip_str + b"\n")
     write_to_serial(ser, b"setenv gatewayip " + tftp_ip_str + b"\n")
-    logging.info("Did setup TFTP Boot.")
+    logger.info("Did setup TFTP Boot.")
     write_to_serial(
         ser,
         b"tftpboot " + model.tftp_load_address + b" " + tftp_ip_str + b":" + tftp_file.encode("ascii") + b"\n",
@@ -191,7 +193,7 @@ def boot_via_tftp(
     for cmd, sleep in model.bootm_sequence:
         write_to_serial(ser, cmd, sleep=sleep)
 
-    logging.info("Starting TFTP Boot.")
+    logger.info("Starting TFTP Boot.")
 
 
 def is_kernel_booting(line):
@@ -220,7 +222,7 @@ def wait_for_ramboot(ser: serial.Serial):
 
         if "Retry count exceeded" in line:  # TFTP boot failed
             # https://github.com/u-boot/u-boot/blob/8c39999acb726ef083d3d5de12f20318ee0e5070/net/tftp.c#L704
-            logging.warning(f"Failed booting from TFTP (attempt #{cur_retries}): {line}")
+            logger.warning(f"Failed booting from TFTP (attempt #{cur_retries}): {line}")
             cur_retries = cur_retries + 1
             if cur_retries > max_retries:
                 write_to_serial(ser, b"\x03")
@@ -229,17 +231,17 @@ def wait_for_ramboot(ser: serial.Serial):
         elif "Wrong Image Format for bootm command" in line:
             # https://github.com/u-boot/u-boot/blob/8c39999acb726ef083d3d5de12f20318ee0e5070/boot/bootm.c#L974
             # do not trigger any other condition, simply retyry when wrong image format was found
-            logging.error("TFTP boot found wrong image format")
+            logger.error("TFTP boot found wrong image format")
 
         elif "ERROR: can't get kernel image!" in line:
             # https://github.com/u-boot/u-boot/blob/8c39999acb726ef083d3d5de12f20318ee0e5070/boot/bootm.c#L123
-            logging.error("Unable to boot initramfs file. Check you provided the correct file. Aborting.")
+            logger.error("Unable to boot initramfs file. Check you provided the correct file. Aborting.")
 
             # pylint: disable=protected-access
             os._exit(1)
 
         elif is_kernel_booting(line):
-            logging.info("Booting Linux kernel in RAM")
+            logger.info("Booting Linux kernel in RAM")
             break
 
         time.sleep(0.01)
@@ -256,7 +258,7 @@ def boot_wait_for_brlan(ser: serial.Serial):
         if "br-lan: link becomes ready" in line or (  # OpenWRT 22.10 and earlier
             "br-lan: port" in line and "entered forwarding state" in line  # OpenWRT 24.10 and later
         ):
-            logging.info("br-lan is ready.")
+            logger.info("br-lan is ready.")
             time.sleep(2)  # sometimes br-lan is ready but the default IP is still not reachable
             break
 
@@ -264,7 +266,7 @@ def boot_wait_for_brlan(ser: serial.Serial):
 
 
 def boot_set_ips(ser, new_ap_ip):
-    logging.info(f"Setting new AP ip to {new_ap_ip}")
+    logger.info(f"Setting new AP ip to {new_ap_ip}")
     ip_str = new_ap_ip.with_prefixlen.encode("ascii")
 
     write_to_serial(ser, b"\n")  # login
@@ -279,9 +281,9 @@ def keep_logging_until_reboot(ser: serial.Serial):
         if ser.in_waiting > 5:
             line = readline_from_serial(ser)
             if "Upgrade completed" in line:
-                logging.info("Flashing successful.")
+                logger.info("Flashing successful.")
             elif "reboot: Restarting system" in line:
-                logging.info("Reboot detected. Stopping serial connection.")
+                logger.info("Reboot detected. Stopping serial connection.")
                 break
 
         time.sleep(0.05)
