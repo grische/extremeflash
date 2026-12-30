@@ -47,15 +47,19 @@ jobs:
 
       - name: Lint with mypy
         run: |
-          mypy extremeflash
+          mypy extremeflash tests
 
       - name: Lint with ruff
         run: |
-          ruff check extremeflash
+          ruff check extremeflash tests
 
       - name: Check formatting with ruff
         run: |
-          ruff format --check extremeflash
+          ruff format --check extremeflash tests
+
+      - name: Run tests with pytest
+        run: |
+          pytest tests
 
   test_deploy:
     runs-on: ubuntu-latest
