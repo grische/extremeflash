@@ -36,6 +36,7 @@ from .serial_console import (
     SerialPort,
     decode_serial,
     log_serial,
+    read_until,
     readline_from_serial,
     write_to_serial,
 )
@@ -82,23 +83,30 @@ def bootup_interrupt(ser: SerialPort, cancel: Event):
 
 
 def bootup_login(ser: SerialPort, cancel: Event):
+    # Loop until the echo of the password confirms that the login attempt arrived.
+    # There is no timeout, because U-Boot may take any time to reach the login prompt.
     while True:
-        if cancel.is_set():
-            raise OperationCancelled("cancel set before the U-Boot login was complete")
-        line = readline_from_serial(ser)
-
-        if "[30s timeout]" in line:
+        key, _line = read_until(
+            ser,
+            predicates={
+                "timeout_prompt": lambda line: "[30s timeout]" in line,
+                "password_echo": lambda line: f"password: {UBOOT_PASSWORD}" in line,
+            },
+            cancel=cancel,
+            timeout=None,
+            waiting_for="the U-Boot login prompt",
+        )
+        if key == "timeout_prompt":
             time.sleep(0.1)
             logger.info("Attempting to log in.")
             ser.write(UBOOT_USER.encode("ascii") + b"\n")
             time.sleep(0.1)
             ser.write(UBOOT_PASSWORD.encode("ascii") + b"\n")
-        elif f"password: {UBOOT_PASSWORD}" in line:
-            time.sleep(0.1)  # sleep 500ms
-            logger.info("Checking if login was successful.")
-            break
-
-        time.sleep(0.01)
+            continue
+        # key == "password_echo"
+        time.sleep(0.1)
+        logger.info("Checking if login was successful.")
+        break
 
 
 def bootup_login_verification(ser: SerialPort, cancel: Event):

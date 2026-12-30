@@ -12,6 +12,7 @@ import pytest
 from extremeflash.exceptions import OperationCancelled
 from extremeflash.flash_steps import (
     bootup_interrupt,
+    bootup_login,
 )
 
 from .fakes import CancelAfterChecks, ChunkedSerial, FakeSerial
@@ -82,6 +83,20 @@ def test_bootup_interrupt_raises_on_cancel(events):
     with pytest.raises(OperationCancelled):
         bootup_interrupt(ser, cancel)
     assert ser.writes == []
+
+
+def test_bootup_login_sends_credentials(events):
+    """Only the echo of the password shows that the login attempt has arrived."""
+    ser = RecordingSerial(events, [b"[30s timeout]\r\n", b"password: \r\n", b"password: new2day\r\n"])
+    bootup_login(ser, CancelAfterChecks())
+    assert ser.in_waiting == 0, "the step must not end at a password prompt without the echo"
+    assert events == [
+        ("sleep", 0.1),
+        ("write", b"admin\n"),
+        ("sleep", 0.1),
+        ("write", b"new2day\n"),
+        ("sleep", 0.1),
+    ]
 
 
 class CancellingSerial(RecordingSerial):
