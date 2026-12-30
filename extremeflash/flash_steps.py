@@ -14,7 +14,12 @@
 #     along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #
 # SPDX-License-Identifier: GPL-3.0-only
-"""This tool allows flashing Enterasys WS-AP3825i access points fully automatically, using OpenWRT's initramfs image."""
+"""The steps of the serial conversation with the access point, in execution order.
+
+`start_tftp_boot_via_serial` calls one function per step: interrupt U-Boot, log in, store
+the OpenWrt boot command, load the initramfs over TFTP, wait for OpenWrt, configure its IP
+address, and watch the console until the final reboot.
+"""
 
 import ipaddress
 import logging
@@ -25,12 +30,81 @@ from typing import Union
 
 import serial
 
-from .helpers import (
-    event_keep_serial_active,
-    is_kernel_booting,
-)
+from .helpers import event_keep_serial_active
 from .models import ApModel, get_model_from_printenv
 from .serial_console import debug_serial, readline_from_serial, write_to_serial
+
+
+def bootup_interrupt(ser: serial.Serial):
+    bootlog_buffer = ""
+
+    while event_keep_serial_active.is_set():
+        time.sleep(0.01)
+        if ser.in_waiting == 0:
+            continue
+
+        try:
+            new_data = ser.read(ser.in_waiting).decode("ascii")
+        except UnicodeDecodeError as e:
+            logging.warning(f"Failed to decode serial data: {e}")
+            new_data = str(ser.read(ser.in_waiting))
+        bootlog_buffer += new_data
+
+        # Only print full lines to debug output
+        while "\n" in bootlog_buffer:
+            line_end = bootlog_buffer.find("\n") + 1
+            debug_serial(bootlog_buffer[:line_end])
+            bootlog_buffer = bootlog_buffer[line_end:]
+
+        if "Hit 'd' for diagnostics" in bootlog_buffer:
+            text = b"x"  # send interrupt key
+            debug_serial(bootlog_buffer)  # print remaining debug buffer
+            logging.info(f"Sending interrupt key {text.decode()} to enter Boot prompt.")
+            time.sleep(0.5)  # sleep 500ms
+            ser.write(text)
+            break
+
+
+def bootup_login(ser: serial.Serial):
+    while event_keep_serial_active.is_set():
+        line = readline_from_serial(ser)
+
+        if "[30s timeout]" in line:
+            time.sleep(0.1)
+            logging.info("Attempting to log in.")
+            ser.write(b"admin\n")
+            time.sleep(0.1)
+            ser.write(b"new2day\n")
+        elif "password: new2day" in line:
+            time.sleep(0.1)  # sleep 500ms
+            logging.info("Checking if login was successful.")
+            break
+
+        time.sleep(0.01)
+
+
+def bootup_login_verification(ser: serial.Serial):
+    prompt_string = "Boot (PRI)->"
+    prompt_string_backup = "Boot (BAK)->"
+    # The assertion ensures that both prompt strings have the same length, which is crucial
+    # for the buffer reading logic in the loop below. If the strings had different lengths,
+    # the code might not read enough bytes from the buffer to recognize either prompt or
+    # might not receive enough bytes to ever continue.
+    assert len(prompt_string_backup) == len(prompt_string)
+    # Reading byte by byte because there is no linebreak after the prompt
+    while event_keep_serial_active.is_set():
+        # only read chars if there are enough bytes in wait from the buffer
+        if ser.in_waiting > len(prompt_string):
+            chars = ser.read(ser.in_waiting).decode("ascii")
+            debug_serial(chars)
+
+            if prompt_string in chars or prompt_string_backup in chars:
+                logging.info("U-Boot login successful!")
+                break
+
+            raise RuntimeError("U-Boot login failed :((")
+
+        time.sleep(0.01)
 
 
 def bootup_set_boot_openwrt(ser: serial.Serial, dryrun: bool = False) -> ApModel:
@@ -120,6 +194,24 @@ def boot_via_tftp(
     logging.info("Starting TFTP Boot.")
 
 
+def is_kernel_booting(line):
+    if "## Booting kernel from FIT Image at" in line:  # with U-Boot v2009.x
+        # https://github.com/u-boot/u-boot/blob/f20393c5e787b3776c179d20f82a86bda124d651/common/cmd_bootm.c#L897
+        return True
+
+    # TODO: check if this works! the original check above might be called different with newer version of U-Boot:
+    if "## Loading kernel from FIT Image at" in line:  # with U-Boot v2013.07 and newer
+        # https://github.com/u-boot/u-boot/blob/8c39999acb726ef083d3d5de12f20318ee0e5070/boot/image-fit.c#L2079
+        return True
+
+    # TODO: improve this section. Mixing usages here.
+    if "[    0.000000] Linux version " in line:
+        # kernel is booting
+        return True
+
+    return False
+
+
 def wait_for_ramboot(ser: serial.Serial):
     max_retries = 2
     cur_retries = 0
@@ -151,3 +243,45 @@ def wait_for_ramboot(ser: serial.Serial):
             break
 
         time.sleep(0.01)
+
+
+def boot_wait_for_brlan(ser: serial.Serial):
+    # The "eth0: Link is Up" comes up, then goes down again and then comes up again
+    # It seems that the second "up" happens after eth0 has entered promiscuous mode
+    # and after the bridge has been created
+
+    while event_keep_serial_active.is_set():
+        line = readline_from_serial(ser)
+
+        if "br-lan: link becomes ready" in line or (  # OpenWRT 22.10 and earlier
+            "br-lan: port" in line and "entered forwarding state" in line  # OpenWRT 24.10 and later
+        ):
+            logging.info("br-lan is ready.")
+            time.sleep(2)  # sometimes br-lan is ready but the default IP is still not reachable
+            break
+
+        time.sleep(0.1)
+
+
+def boot_set_ips(ser, new_ap_ip):
+    logging.info(f"Setting new AP ip to {new_ap_ip}")
+    ip_str = new_ap_ip.with_prefixlen.encode("ascii")
+
+    write_to_serial(ser, b"\n")  # login
+    write_to_serial(ser, b"ip address del 192.168.1.1 dev br-lan\n")  # remove default IP to avoid collisions
+    write_to_serial(ser, b"ip address add " + ip_str + b" dev br-lan\n")
+    write_to_serial(ser, b"ip -4 address show\n")
+    time.sleep(0.5)
+
+
+def keep_logging_until_reboot(ser: serial.Serial):
+    while event_keep_serial_active.is_set():
+        if ser.in_waiting > 5:
+            line = readline_from_serial(ser)
+            if "Upgrade completed" in line:
+                logging.info("Flashing successful.")
+            elif "reboot: Restarting system" in line:
+                logging.info("Reboot detected. Stopping serial connection.")
+                break
+
+        time.sleep(0.05)

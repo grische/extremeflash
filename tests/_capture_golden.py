@@ -17,9 +17,9 @@ import time
 from pathlib import Path
 from unittest.mock import patch
 
+from extremeflash.flash_steps import boot_via_tftp
 from extremeflash.helpers import event_keep_serial_active
 from extremeflash.models import SUPPORTED_MODELS, ApModel
-from extremeflash.ws import boot_via_tftp
 
 from .fakes import FakeSerial
 

@@ -9,9 +9,9 @@ from pathlib import Path
 
 import pytest
 
+from extremeflash.flash_steps import boot_via_tftp
 from extremeflash.helpers import event_keep_serial_active
 from extremeflash.models import SUPPORTED_MODELS
-from extremeflash.ws import boot_via_tftp
 
 from .fakes import FakeSerial
 

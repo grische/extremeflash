@@ -8,21 +8,21 @@ from typing import Optional, Union
 
 import serial
 
-from .helpers import (
+from .flash_steps import (
     boot_set_ips,
+    boot_via_tftp,
     boot_wait_for_brlan,
     bootup_interrupt,
     bootup_login,
     bootup_login_verification,
-    event_keep_serial_active,
-    event_ssh_ready,
+    bootup_set_boot_openwrt,
     keep_logging_until_reboot,
-    post_cleanup,
+    wait_for_ramboot,
 )
+from .helpers import event_keep_serial_active, event_ssh_ready, post_cleanup
 from .ip_planning import setting_up_ips
 from .ssh_flasher import start_ssh
 from .tftp_server import TftpServer
-from .ws import boot_via_tftp, bootup_set_boot_openwrt, wait_for_ramboot
 
 
 def start_tftp_boot_via_serial(
