@@ -1,11 +1,19 @@
-"""ExtremeFlash main module"""
+"""Command line interface: argument parsing, logging setup and exit codes.
+
+Exit codes: 0 if the flash succeeded, 1 if it failed with a FlashError, 2 if the
+arguments are invalid (from argparse), and 130 if the user pressed Ctrl-C.
+"""
 
 import argparse
 import ipaddress
 import logging
+import sys
+from collections.abc import Sequence
+from typing import Optional
 
 import serial
 
+from .exceptions import FlashError
 from .flash_session import FlashSession
 from .models import SUPPORTED_MODELS
 from .serial_console import BAUDRATE
@@ -20,7 +28,7 @@ def check_serial_port(potential_serial_port):
     return potential_serial_port
 
 
-def find_serial_port():
+def find_serial_port() -> str:
     common_serial_ports = [
         "/dev/ttyUSB1",
         "/dev/ttyUSB0",
@@ -43,7 +51,7 @@ def find_serial_port():
     raise RuntimeError(f"No valid accessible port found in {common_serial_ports}")
 
 
-def run():
+def _create_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="ExtremeFlash", description="This tool helps flashing Extreme Networks or Enterasys access points"
     )
@@ -105,21 +113,47 @@ def run():
         required=False,
     )
 
-    args = parser.parse_args()
+    return parser
 
-    loglevel = logging.INFO
-    if args.verbose:
-        loglevel = logging.DEBUG
 
+def _configure_logging(verbose: bool) -> None:
+    loglevel = logging.DEBUG if verbose else logging.INFO
     logging.basicConfig(level=loglevel)
     logging.getLogger("tftpy").setLevel(max(loglevel, logging.WARNING))  # tftpy is very spammy
     logging.getLogger("paramiko.transport").setLevel(loglevel)
 
-    serial_port = args.port
-    if not args.port:
-        serial_port = find_serial_port()
-    session = FlashSession(serial_port, args.initramfs, args.image, args.local_ip, args.ap_ip, dryrun=args.dryrun)
-    session.run()
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    """Run the command line tool and return its exit code.
+
+    `argv` defaults to the arguments of the process. An exception that is neither a
+    FlashError nor a KeyboardInterrupt is a bug and propagates with its traceback.
+    """
+    args = _create_parser().parse_args(argv)
+    _configure_logging(args.verbose)
+
+    try:
+        session = FlashSession(
+            args.port or find_serial_port(),
+            args.initramfs,
+            args.image,
+            args.local_ip,
+            args.ap_ip,
+            dryrun=args.dryrun,
+        )
+        session.run()
+    except FlashError as exc:
+        logger.error(str(exc))
+        return 1
+    except KeyboardInterrupt:
+        logger.warning("Aborted by the user")
+        return 130
+    return 0
+
+
+def run() -> None:
+    """Entry point of the `extremeflash` command."""
+    sys.exit(main())
 
 
 if __name__ == "__main__":

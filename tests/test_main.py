@@ -1,0 +1,131 @@
+"""Tests for the command line interface. No test opens a real serial port."""
+
+import ipaddress
+import logging
+import pathlib
+import subprocess
+import sys
+from unittest.mock import MagicMock
+
+import pytest
+import serial
+
+from extremeflash import __main__ as cli
+from extremeflash.exceptions import FlashError
+
+ARGUMENTS = [
+    *("--port", "/dev/fakeserial"),
+    *("--initramfs", "initramfs.bin"),
+    *("--image", "sysupgrade.bin"),
+    *("--local-ip", "192.168.1.70/24"),
+]
+SHORT_ARGUMENTS = [
+    *("-p", "/dev/fakeserial"),
+    *("-i", "initramfs.bin"),
+    *("-j", "sysupgrade.bin"),
+    *("--local-ip", "192.168.1.70/24"),
+]
+
+
+@pytest.fixture(autouse=True)
+def serial_class(monkeypatch):
+    """Replace serial.Serial, so that every port name is accepted and no port is opened."""
+    serial_class = MagicMock()
+    monkeypatch.setattr(serial, "Serial", serial_class)
+    return serial_class
+
+
+@pytest.fixture(autouse=True)
+def restore_log_levels():
+    """main() sets the levels of these loggers for the whole process."""
+    loggers = [logging.getLogger(name) for name in (None, "tftpy", "paramiko.transport")]
+    levels = [logger.level for logger in loggers]
+    yield
+    for logger, level in zip(loggers, levels):
+        logger.setLevel(level)
+
+
+@pytest.fixture
+def session_class(monkeypatch):
+    session_class = MagicMock()
+    monkeypatch.setattr(cli, "FlashSession", session_class)
+    return session_class
+
+
+def error_messages(caplog):
+    return [record.getMessage() for record in caplog.records if record.levelno >= logging.ERROR]
+
+
+@pytest.mark.parametrize(
+    "arguments", [[*ARGUMENTS, "--dryrun"], [*SHORT_ARGUMENTS, "-d"]], ids=["long options", "short options"]
+)
+def test_success_returns_0(session_class, arguments):
+    assert cli.main([*arguments, "--ap-ip", "192.168.1.50/24"]) == 0
+    session_class.assert_called_once_with(
+        "/dev/fakeserial",
+        "initramfs.bin",
+        "sysupgrade.bin",
+        ipaddress.ip_interface("192.168.1.70/24"),
+        ipaddress.ip_interface("192.168.1.50/24"),
+        dryrun=True,
+    )
+    session_class.return_value.run.assert_called_once_with()
+
+
+@pytest.mark.parametrize("option", ["--initramfs", "--image", "--local-ip"])
+def test_missing_required_option_is_a_usage_error(session_class, capsys, option):
+    index = ARGUMENTS.index(option)
+    with pytest.raises(SystemExit) as excinfo:
+        cli.main([*ARGUMENTS[:index], *ARGUMENTS[index + 2 :]])
+    assert excinfo.value.code == 2
+    # The last line is the error. The usage text before it always contains every option.
+    assert option in capsys.readouterr().err.splitlines()[-1]
+    session_class.assert_not_called()
+
+
+def test_port_is_detected_if_not_given(session_class, monkeypatch):
+    monkeypatch.setattr(cli, "find_serial_port", lambda: "/dev/detected")
+    assert cli.main(ARGUMENTS[2:]) == 0
+    assert session_class.call_args.args[0] == "/dev/detected"
+
+
+def test_flash_error_returns_1_and_logs_the_message(session_class, caplog):
+    session_class.return_value.run.side_effect = FlashError("SSH login failed")
+    assert cli.main(ARGUMENTS) == 1
+    assert error_messages(caplog) == ["SSH login failed"]
+    assert "Traceback" not in caplog.text
+
+
+def test_keyboard_interrupt_returns_130(session_class, caplog):
+    session_class.return_value.run.side_effect = KeyboardInterrupt
+    assert cli.main(ARGUMENTS) == 130
+    assert "Aborted by the user" in caplog.text
+
+
+def test_unexpected_exception_propagates(session_class):
+    session_class.return_value.run.side_effect = AttributeError("bug")
+    with pytest.raises(AttributeError):
+        cli.main(ARGUMENTS)
+
+
+@pytest.mark.parametrize("exit_code", [0, 1, 130])
+def test_entry_point_exits_with_the_result_of_main(monkeypatch, exit_code):
+    monkeypatch.setattr(cli, "main", lambda: exit_code)
+    with pytest.raises(SystemExit) as excinfo:
+        cli.run()
+    assert excinfo.value.code == exit_code
+
+
+def test_package_can_be_run_as_a_module():
+    """The other tests import __main__, which does not run the code under its `if` statement."""
+    result = subprocess.run(
+        [sys.executable, "-m", "extremeflash", "--help"],
+        cwd=pathlib.Path(__file__).parent.parent,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "This tool helps flashing" in result.stdout
+    assert "--initramfs" in result.stdout

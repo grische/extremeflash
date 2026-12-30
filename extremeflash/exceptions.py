@@ -1,8 +1,8 @@
 """Exceptions raised by extremeflash.
 
 `FlashError` is the base class of every failure that is expected in normal use,
-for example an unsupported access point or a lost SSH connection. Any
-other exception is a bug.
+for example an unsupported access point or a lost SSH connection. The CLI logs
+its message and exits with status 1. Any other exception is a bug.
 
 `OperationCancelled` is control flow and not a failure, so it is deliberately not
 a `FlashError`.
