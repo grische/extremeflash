@@ -63,34 +63,33 @@ def main(
     initramfs_path = pathlib.Path(initramfs_path_str)
     sysupgrade_path = pathlib.Path(sysupgrade_path_str)
 
-    tftp_server = TftpServer(initramfs_path_str, listenip=str(local_ip_interface.ip))
-    tftp_server.start()
-    serial_thread = None
-    ssh_thread = None
-    try:
-        serial_thread = Thread(
-            target=start_tftp_boot_via_serial,
-            args=[serial_port, local_ip_interface, initramfs_path.name, ap_ip_interface, dryrun],
-            daemon=True,
-        )
-        ssh_thread = Thread(target=start_ssh, args=[sysupgrade_path, str(ap_ip_interface.ip), dryrun])
-        logger.debug("Starting serial thread")
-        serial_thread.start()
-        logger.debug("Starting ssh thread")
-        ssh_thread.start()
+    with TftpServer(initramfs_path, listenip=str(local_ip_interface.ip)):
+        serial_thread = None
+        ssh_thread = None
+        try:
+            serial_thread = Thread(
+                target=start_tftp_boot_via_serial,
+                args=[serial_port, local_ip_interface, initramfs_path.name, ap_ip_interface, dryrun],
+                daemon=True,
+            )
+            ssh_thread = Thread(target=start_ssh, args=[sysupgrade_path, str(ap_ip_interface.ip), dryrun])
+            logger.debug("Starting serial thread")
+            serial_thread.start()
+            logger.debug("Starting ssh thread")
+            ssh_thread.start()
 
-        logger.debug("Waiting for ssh thread")
-        # Strange workaround to allow ctrl+c or system stop events during a join()
-        while ssh_thread.is_alive():
-            ssh_thread.join(5)  # wait for SSH to conclude its actions
+            logger.debug("Waiting for ssh thread")
+            # Strange workaround to allow ctrl+c or system stop events during a join()
+            while ssh_thread.is_alive():
+                ssh_thread.join(5)  # wait for SSH to conclude its actions
 
-        logger.debug("Waiting for serial thread")
-        # Strange workaround to allow ctrl+c or system stop events during a join()
-        while serial_thread.is_alive():
-            serial_thread.join(5)
+            logger.debug("Waiting for serial thread")
+            # Strange workaround to allow ctrl+c or system stop events during a join()
+            while serial_thread.is_alive():
+                serial_thread.join(5)
 
-        logger.info("All steps finished. Give the AP some time to reboot and then access it on http://192.168.1.1")
-    except (KeyboardInterrupt, SystemExit, SystemError):
-        logger.warning("Aborting main process")
-    finally:
-        post_cleanup(tftp_server, ssh_thread, serial_thread)
+            logger.info("All steps finished. Give the AP some time to reboot and then access it on http://192.168.1.1")
+        except (KeyboardInterrupt, SystemExit, SystemError):
+            logger.warning("Aborting main process")
+        finally:
+            post_cleanup(ssh_thread, serial_thread)

@@ -50,7 +50,7 @@ event_abort_ssh = Event()
 event_ssh_ready = Event()
 
 
-def post_cleanup(tftp_server, ssh_thread, serial_thread):
+def post_cleanup(ssh_thread, serial_thread):
     if ssh_thread and ssh_thread.is_alive():
         logger.info("Stopping SSH thread")
         event_abort_ssh.set()
@@ -58,7 +58,3 @@ def post_cleanup(tftp_server, ssh_thread, serial_thread):
     if serial_thread and serial_thread.is_alive():
         logger.info("Stopping Serial thread")
         event_keep_serial_active.clear()
-
-    if tftp_server and tftp_server.is_alive():
-        logger.debug("Stopping TFTP server.")
-        tftp_server.stop()  # set now=True to force shutdown
