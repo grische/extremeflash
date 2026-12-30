@@ -5,6 +5,7 @@ import logging
 
 import pytest
 
+from extremeflash.exceptions import ConfigError
 from extremeflash.ip_planning import ip_address_fix_prefix, setting_up_ips
 
 
@@ -46,16 +47,21 @@ def test_setting_up_ips_accepts_interface_objects():
     assert str(local) == "192.168.1.70/24"
 
 
+def test_setting_up_ips_invalid_address_raises():
+    with pytest.raises(ConfigError, match="not-an-ip"):
+        setting_up_ips("not-an-ip")
+
+
 @pytest.mark.parametrize("ap_ip", ["192.168.1.50/24", "192.168.1.50/25"])
 def test_setting_up_ips_collision_raises(ap_ip):
     """Two devices cannot share an address, even if their prefixes differ."""
-    with pytest.raises(ValueError, match="identical"):
+    with pytest.raises(ConfigError, match="identical"):
         setting_up_ips("192.168.1.50/24", ap_ip)
 
 
 def test_ip_address_fix_prefix_too_small_raises():
     iface = ipaddress.ip_interface("192.168.1.0/31")
-    with pytest.raises(ValueError, match="Too small IP prefix"):
+    with pytest.raises(ConfigError, match="Too small IP prefix"):
         ip_address_fix_prefix(iface)
 
 

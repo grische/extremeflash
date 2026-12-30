@@ -13,7 +13,7 @@ from typing import Optional
 
 import serial
 
-from .exceptions import FlashError
+from .exceptions import ConfigError, FlashError
 from .flash_session import FlashSession
 from .models import SUPPORTED_MODELS
 from .serial_console import BAUDRATE
@@ -48,7 +48,7 @@ def find_serial_port() -> str:
                 logger.debug(f"Failed to access {potential_serial_port}.")
                 continue
             raise
-    raise RuntimeError(f"No valid accessible port found in {common_serial_ports}")
+    raise ConfigError(f"No valid accessible port found in {common_serial_ports}")
 
 
 def _create_parser() -> argparse.ArgumentParser:

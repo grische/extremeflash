@@ -11,7 +11,7 @@ import pytest
 import serial
 
 from extremeflash import __main__ as cli
-from extremeflash.exceptions import FlashError
+from extremeflash.exceptions import ConfigError, FlashError
 
 ARGUMENTS = [
     *("--port", "/dev/fakeserial"),
@@ -54,6 +54,20 @@ def session_class(monkeypatch):
 
 def error_messages(caplog):
     return [record.getMessage() for record in caplog.records if record.levelno >= logging.ERROR]
+
+
+def test_find_serial_port_raises_config_error_if_no_port_exists(monkeypatch):
+    probed_ports = []
+
+    def no_such_port(port):
+        probed_ports.append(port)
+        raise serial.SerialException(f"[Errno 2] No such file or directory: '{port}'")
+
+    monkeypatch.setattr(cli, "check_serial_port", no_such_port)
+    with pytest.raises(ConfigError, match="No valid accessible port"):
+        cli.find_serial_port()
+    # COM1 is last, because most Windows machines have a COM1 that is not the USB adapter.
+    assert probed_ports == ["/dev/ttyUSB1", "/dev/ttyUSB0", "COM4", "COM3", "COM2", "COM1"]
 
 
 @pytest.mark.parametrize(

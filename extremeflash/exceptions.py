@@ -13,6 +13,10 @@ class FlashError(Exception):
     """Base class for expected failures that are reported to the user."""
 
 
+class ConfigError(FlashError, ValueError):
+    """The user input is invalid, for example the IP plan."""
+
+
 class UnsupportedModelError(FlashError):
     """The U-Boot environment names an unknown access point model or none at all."""
 
