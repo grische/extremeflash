@@ -63,6 +63,21 @@ def test_serves_the_file_until_stopped(initramfs, tmp_path, tmp_root, fast_selec
         sock.bind(("127.0.0.1", port))  # fails if the server still holds the port
 
 
+def test_listens_only_on_the_given_address(initramfs, fast_select):
+    """Without this, the image would be offered in every network of the computer."""
+    with TftpServer(initramfs, listenip="127.0.0.1", port=0) as server:
+        assert server._server.sock.getsockname() == ("127.0.0.1", server.listen_port)
+
+
+def test_offers_no_other_file(initramfs, tmp_path, fast_select):
+    """Everybody in the network can send requests, so the files next to the image must stay private."""
+    (tmp_path / "private.txt").write_bytes(b"private")
+    with TftpServer(initramfs, listenip="127.0.0.1", port=0) as server:
+        client = tftpy.TftpClient("127.0.0.1", server.listen_port)
+        with pytest.raises(tftpy.TftpException, match="File not found"):
+            client.download("private.txt", str(tmp_path / "downloaded.txt"))
+
+
 @pytest.mark.parametrize("now", [False, True])
 def test_stop_twice(initramfs, fast_select, now):
     server = TftpServer(initramfs, listenip="127.0.0.1", port=0)
@@ -247,6 +262,12 @@ def test_start_waits_for_a_slow_server(initramfs, monkeypatch):
 def test_stop_waits_longer_than_a_select_call_of_tftpy():
     """tftpy only notices the request to stop after its select() call has returned."""
     assert TftpServer.STOP_TIMEOUT > tftpy.TftpShared.SOCK_TIMEOUT
+
+
+def test_thread_does_not_block_the_interpreter_exit(initramfs, fast_select):
+    """Python only waits for threads that are not daemons."""
+    with TftpServer(initramfs, listenip="127.0.0.1", port=0) as server:
+        assert server._thread.daemon
 
 
 def test_unreadable_file_raises(tmp_path):
