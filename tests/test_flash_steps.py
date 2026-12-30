@@ -295,6 +295,50 @@ class CancellingSerial(RecordingSerial):
 
 
 @pytest.mark.parametrize(
+    "step,cancel_at",
+    [
+        (bootup_login, None),
+        (bootup_login_verification, None),
+        (bootup_set_boot_openwrt, b"printenv\n"),
+        (bootup_set_boot_openwrt, b"saveenv\n"),
+        (bootup_set_boot_openwrt, b"Writing to Flash... done\r\n"),
+        (lambda ser, cancel: _boot_via_tftp(ser, SUPPORTED_MODELS[0], cancel), b"tftpboot\r\n"),
+        (wait_for_ramboot, None),
+        (boot_wait_for_brlan, None),
+        (_boot_set_ips, b"\n"),
+        (_boot_set_ips, b"ip address del 192.168.1.1 dev br-lan\n"),
+        (keep_logging_until_reboot, None),
+    ],
+    ids=[
+        "login",
+        "login verification",
+        "printenv",
+        "saveenv marker",
+        "saveenv prompt",
+        "TFTP transfer",
+        "ramboot",
+        "br-lan",
+        "shell prompt",
+        "IP command",
+        "reboot",
+    ],
+)
+def test_every_wait_ends_on_cancel(events, step, cancel_at):
+    """Otherwise the serial side would continue until the time limit after Ctrl-C."""
+    cancel = threading.Event()
+    responses = {
+        b"printenv\n": b"MODEL=AP3710i\r\nBoot (PRI)->",
+        b"saveenv\n": b"Writing to Flash... done\r\n",
+        _tftpboot_command(SUPPORTED_MODELS[0]): b"tftpboot\r\n",
+    }
+    if cancel_at != b"\n":
+        responses[b"\n"] = b"root@OpenWrt:~# "
+    with pytest.raises(OperationCancelled):
+        step(CancellingSerial(events, cancel, cancel_at, responses), cancel)
+    assert cancel.is_set()
+
+
+@pytest.mark.parametrize(
     "step,expected",
     [
         (bootup_login_verification, "30 s while waiting for the U-Boot prompt after the login .*password"),
