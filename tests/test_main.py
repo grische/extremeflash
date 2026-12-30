@@ -71,6 +71,26 @@ def test_find_serial_port_raises_config_error_if_no_port_exists(monkeypatch):
     assert probed_ports == ["/dev/ttyUSB1", "/dev/ttyUSB0", "COM4", "COM3", "COM2", "COM1"]
 
 
+@pytest.mark.parametrize(
+    "reason",
+    [
+        "[Errno 2] could not open port: [Errno 2] No such file or directory",
+        "could not open port: FileNotFoundError(2, 'The system cannot find the file specified.', None, 2)",
+    ],
+    ids=["Linux", "Windows"],
+)
+def test_find_serial_port_returns_the_first_port_that_exists(serial_class, reason):
+    serial_class.side_effect = [serial.SerialException(reason), MagicMock()]
+    assert cli.find_serial_port() == "/dev/ttyUSB0"
+    assert [call.kwargs["port"] for call in serial_class.call_args_list] == ["/dev/ttyUSB1", "/dev/ttyUSB0"]
+
+
+def test_check_serial_port_opens_and_closes_the_port(serial_class):
+    assert cli.check_serial_port("/dev/ttyUSB7") == "/dev/ttyUSB7"
+    serial_class.assert_called_once_with(port="/dev/ttyUSB7", baudrate=115200, timeout=5)
+    serial_class.return_value.__exit__.assert_called_once()
+
+
 def test_check_serial_port_rejects_a_port_that_cannot_be_opened(serial_class):
     cause = serial.SerialException(13, "Permission denied")
     serial_class.side_effect = cause
